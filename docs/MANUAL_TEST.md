@@ -33,7 +33,7 @@
 7. "create a 3-view drawing" → asks where to save if the part is unsaved, then an A3 drawing with aligned views.
 8. Ask ChatWorks to delete a feature → confirmation card; "Don't allow" leaves the model unchanged.
 9. Press Stop mid-reply → streaming stops, partial text kept. Pull the network cable → offline error with Retry.
-10. Chats panel (Ctrl+K): search, rename, delete; model menu: model, Effort; Settings: Dark SOLIDWORKS on and off, theme follows SOLIDWORKS light/dark.
+10. Chats panel (Ctrl+K): search, rename, delete; model menu: model, Effort; Settings: Dark SOLIDWORKS on and off (the viewport background goes dark, then back to what it was; sketch lines are light in a part and unchanged in a drawing; the Task Pane title bar goes dark; New Document, Modify - also while typing - Options with every control visible in Document Properties, and the save prompt go dark), theme follows SOLIDWORKS light/dark.
 11. Resize the Task Pane to ~320 px: no horizontal scrolling.
 12. MCP (no API key): open a new Claude Code session, `/mcp` shows `solidworks-addin` connected; ask it to build the
     plate. The pane stays on your chat and shows none of it.

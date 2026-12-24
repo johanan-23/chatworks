@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -156,6 +157,21 @@ namespace ClaudeSW.Core.Tests
             Assert.Equal(new[] { "low", "max" }, listed[0].Efforts);
             Assert.Null(listed[1].Efforts);
             Assert.Equal(EffortLevels.Common, ClaudeCodeCli.ParseModels(head + "{\"value\":\"opus\"}]}}}")[0].Efforts);
+        }
+
+        [Fact]
+        public void Saved_viewport_background_survives_a_restart()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                var before = new ViewportBackground { Appearance = 3, Top = 0xAA9687, Bottom = 0xD2C8C3 };
+                new SettingsStore(path).Save(new Settings { SwViewportBeforeDark = before, SwColorsBeforeDark = new Dictionary<string, int> { ["115"] = 0, ["116"] = 0xFF0000 } });
+                Assert.True(before.Matches(new SettingsStore(path).Load().SwViewportBeforeDark));
+                Assert.False(before.Matches(null));
+                Assert.Equal(0xFF0000, new SettingsStore(path).Load().SwColorsBeforeDark["116"]);
+            }
+            finally { File.Delete(path); }
         }
 
         [Fact]

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { send } from "../lib/bridge";
-import { dataDestination, providerInfo, providers, usesApiKey } from "../lib/providers";
+import { dataDestination, providerInfo, usesApiKey } from "../lib/providers";
 import type { State } from "../lib/store";
 import type { Settings } from "../lib/types";
 import { ArrowLeft } from "./Icons";
+import { ProviderMenu } from "./ProviderMenu";
 
 export function Toggle({ label, help, checked, onChange }: { label: string; help?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -56,10 +57,8 @@ export function SettingsPanel({ s, onClose }: { s: State; onClose: () => void })
             <Section title="Account">
               {s.demo ? <p className="text-sm text-muted">Offline demo</p> : (
                 <div className="space-y-2">
-                  <select aria-label="AI provider" className="field text-sm" value={provider.id} disabled={s.busy || s.auth.busy}
-                    onChange={(e) => send({ type: "auth.select", provider: e.target.value })}>
-                    {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                  </select>
+                  <ProviderMenu value={provider.id} disabled={s.busy || !!s.auth.busy}
+                    onChange={(id) => send({ type: "auth.select", provider: id })} />
                   <div className="flex items-center justify-between gap-2">
                     <span className="min-w-0 truncate text-sm text-muted">{s.auth.hint}</span>
                     <button className="btn btn-ghost shrink-0" disabled={s.busy || s.auth.busy} onClick={() => send({ type: "auth.signOut", provider: provider.id })}>
@@ -88,7 +87,7 @@ export function SettingsPanel({ s, onClose }: { s: State; onClose: () => void })
               ))}
             </div>
             {!s.demo && <div className="mt-1">
-              <Toggle label="Dark SOLIDWORKS" help="Turns on the dark theme for SOLIDWORKS itself: ribbon, feature tree and menus."
+              <Toggle label="Dark SOLIDWORKS" help="Turns on the dark theme for SOLIDWORKS itself: ribbon, feature tree, menus and the background behind your model."
                 checked={!!s.swTheme.swDark} onChange={(v) => send({ type: "sw.dark", on: v })} />
             </div>}
           </Section>

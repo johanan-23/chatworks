@@ -60,6 +60,16 @@ namespace ClaudeSW.Core.Storage
         }
     }
 
+    /// <summary>SOLIDWORKS' viewport background: swColorsBackgroundAppearance_e and the gradient colours (COLORREF).</summary>
+    public sealed class ViewportBackground
+    {
+        [JsonPropertyName("appearance")] public int Appearance { get; set; }
+        [JsonPropertyName("top")] public int Top { get; set; }
+        [JsonPropertyName("bottom")] public int Bottom { get; set; }
+
+        public bool Matches(ViewportBackground o) => o != null && Appearance == o.Appearance && Top == o.Top && Bottom == o.Bottom;
+    }
+
     public sealed class Settings
     {
         [JsonPropertyName("provider")] public string Provider { get; set; } = "openai";
@@ -80,6 +90,10 @@ namespace ClaudeSW.Core.Storage
         [JsonPropertyName("extended_thinking")] public bool? LegacyExtendedThinking { get; set; }
         /// <summary>SOLIDWORKS interface brightness to go back to when its dark theme is turned off here.</summary>
         [JsonPropertyName("sw_brightness_before_dark")] public int? SwBrightnessBeforeDark { get; set; }
+        /// <summary>Viewport background to go back to when the dark theme is turned off here.</summary>
+        [JsonPropertyName("sw_viewport_before_dark")] public ViewportBackground SwViewportBeforeDark { get; set; }
+        /// <summary>Sketch and dimension colours (preference id -> COLORREF) to go back to.</summary>
+        [JsonPropertyName("sw_colors_before_dark")] public Dictionary<string, int> SwColorsBeforeDark { get; set; }
         /// <summary>"system" (follow SOLIDWORKS), "light" or "dark".</summary>
         [JsonPropertyName("theme")] public string Theme { get; set; } = "system";
         [JsonPropertyName("auto_context")] public bool AutoContext { get; set; } = true;

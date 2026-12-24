@@ -19,6 +19,8 @@ namespace ClaudeSW.AddIn.Host
         private DevPipe _pipe;
         private ToolPipeServer _tools;
         private Timer _timer;
+        private readonly TaskPaneTitleBar _titleBar = new TaskPaneTitleBar();
+        private readonly DarkPopups _popups = new DarkPopups();
 
         public PaneSession(ISldWorks sw, int cookie) { _sw = sw; }
 
@@ -49,7 +51,11 @@ namespace ClaudeSW.AddIn.Host
 
             // Light polling keeps the selection chip and theme in sync without per-document event plumbing.
             _timer = new Timer { Interval = 1200 };
-            _timer.Tick += (s, e) => { if (!_app.Busy && _host.Visible) _app.PushStatus(); };
+            _timer.Tick += (s, e) =>
+            {
+                if (!_app.Busy && _host.Visible) _app.PushStatus();
+                SyncDarkTheme(session);
+            };
             _timer.Start();
 
             // Local MCP bridge endpoint (Claude Code / Claude Desktop via ChatWorks.Mcp.exe).
@@ -63,10 +69,24 @@ namespace ClaudeSW.AddIn.Host
             }
         }
 
+        private void SyncDarkTheme(SwSession session)
+        {
+            try
+            {
+                _app.SyncSketchColors();
+                var main = _sw.Frame() is Frame f ? new IntPtr(f.GetHWndx64()) : IntPtr.Zero;
+                _titleBar.Update(session.DarkInterface, _host.IsHandleCreated ? _host.Handle : IntPtr.Zero, main);
+                _popups.Update(session.DarkInterface);
+            }
+            catch (Exception e) { Log.Warn("Dark theme sync failed: " + e.Message); }
+        }
+
         public void Dispose()
         {
             _timer?.Stop();
             _timer?.Dispose();
+            _titleBar.Dispose();
+            _popups.Dispose();
             _app?.Shutdown();
             _pipe?.Dispose();
             _tools?.Dispose();

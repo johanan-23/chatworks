@@ -666,6 +666,63 @@ namespace ClaudeSW.AddIn.Sw
         public bool DarkInterface => InterfaceBrightness == DarkBrightness;
         public bool SetInterfaceBrightness(int value) => Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBackground, value);
 
+        // Viewport background. A system option, not a document scene, so it covers every file without modifying any.
+        // Slate rather than black: the default black model edges stay visible against it.
+        public static readonly ViewportBackground DarkViewport = new ViewportBackground
+        {
+            Appearance = (int)swColorsBackgroundAppearance_e.swColorsBackgroundAppearance_Gradient,
+            Top = 0x362F2B,    // #2B2F36 as COLORREF (0x00BBGGRR)
+            Bottom = 0x5A504A, // #4A505A
+        };
+
+        // Sketches and dimensions are black and pure blue by default, unreadable on the dark viewport.
+        // These also stay visible on a grey part face. COLORREF (0x00BBGGRR).
+        private static readonly Dictionary<int, int> DarkSketchColors = new Dictionary<int, int>
+        {
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsSketchFullyDefined] = 0xF0F0F0,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsSketchUnderDefined] = 0xFFD28C, // #8CD2FF; also feature dimensions
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsConstructionGeometry] = 0xFFD28C,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsNonImportedAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedDrivingAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedDrivenAnnotation] = 0xC0C0C0,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsDimsNotMarkedForDrawing] = 0xFFA0C8, // #C8A0FF
+        };
+
+        public Dictionary<string, int> ReadSketchColors() =>
+            DarkSketchColors.Keys.ToDictionary(id => id.ToString(CultureInfo.InvariantCulture), id => Sw.GetUserPreferenceIntegerValue(id));
+
+        /// <summary>Swaps between the original and the dark-viewport colours. A colour the user changed meanwhile is left alone.</summary>
+        public void SetSketchColors(bool dark, Dictionary<string, int> original)
+        {
+            foreach (var c in DarkSketchColors)
+            {
+                if (!original.TryGetValue(c.Key.ToString(CultureInfo.InvariantCulture), out var before)) continue;
+                if (Sw.GetUserPreferenceIntegerValue(c.Key) == (dark ? before : c.Value))
+                    Sw.SetUserPreferenceIntegerValue(c.Key, dark ? c.Value : before);
+            }
+            ActiveDoc?.GraphicsRedraw2();
+        }
+
+        /// <summary>Drawings share the sketch colours but have light paper.</summary>
+        public bool DrawingActive => ActiveDoc?.GetType() == (int)swDocumentTypes_e.swDocDRAWING;
+
+        public ViewportBackground Viewport => new ViewportBackground
+        {
+            Appearance = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swColorsBackgroundAppearance),
+            Top = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsTopGradientColor),
+            Bottom = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBottomGradientColor),
+        };
+
+        public bool SetViewport(ViewportBackground v)
+        {
+            var ok = Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsTopGradientColor, v.Top)
+                & Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBottomGradientColor, v.Bottom)
+                & Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swColorsBackgroundAppearance, v.Appearance);
+            ActiveDoc?.GraphicsRedraw2();
+            return ok;
+        }
+
         // ------------------------------------------------------------------ UI state
 
         [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hWnd);

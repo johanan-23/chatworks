@@ -224,7 +224,7 @@ namespace ClaudeSW.AddIn.Host
             return new { mode = t?.mode, background = t?.background, swDark = _sw.DarkInterface };
         }
 
-        /// <summary>Switches SOLIDWORKS' own interface theme. Turning it off goes back to the brightness it had before.</summary>
+        /// <summary>Switches SOLIDWORKS' own interface theme and viewport background. Turning it off goes back to what they were before.</summary>
         private void SetSolidWorksDark(bool on)
         {
             if (on != _sw.DarkInterface)
@@ -235,10 +235,60 @@ namespace ClaudeSW.AddIn.Host
                 else
                 {
                     _settings.SwBrightnessBeforeDark = on ? before : (int?)null;
+                    SetDarkViewport(on);
                     _settingsStore.Save(_settings);
+                    SyncSketchColors();
                 }
             }
             PushStatus(force: true);
+        }
+
+        private bool? _sketchDark; // null until the first sync, so colours left by a crash get corrected
+
+        /// <summary>Light sketch colours for parts and assemblies in the dark viewport, the user's own ones for drawings.</summary>
+        public void SyncSketchColors()
+        {
+            var active = _settings.SwViewportBeforeDark != null && _sw.DarkInterface;
+            var saved = _settings.SwColorsBeforeDark;
+            if (!active && saved == null) return;
+            if (active && _sketchDark == null)
+            {
+                // Before changing anything. Colours already saved are the originals; an update may add more.
+                saved = _sw.ReadSketchColors();
+                foreach (var c in _settings.SwColorsBeforeDark ?? new Dictionary<string, int>()) saved[c.Key] = c.Value;
+                _settings.SwColorsBeforeDark = saved;
+                _settingsStore.Save(_settings);
+            }
+            var dark = active && !_sw.DrawingActive;
+            if (dark != _sketchDark)
+            {
+                _sw.SetSketchColors(dark, saved);
+                _sketchDark = dark;
+            }
+            if (active) return;
+            _settings.SwColorsBeforeDark = null;
+            _sketchDark = null;
+            _settingsStore.Save(_settings);
+        }
+
+        private void SetDarkViewport(bool on)
+        {
+            var current = _sw.Viewport;
+            var isOurs = current.Matches(SwSession.DarkViewport);
+            var ok = true;
+            if (on)
+            {
+                if (isOurs) return; // keep the background saved earlier
+                _settings.SwViewportBeforeDark = current;
+                ok = _sw.SetViewport(SwSession.DarkViewport);
+            }
+            else
+            {
+                // A background the user picked while dark was on stays.
+                if (isOurs && _settings.SwViewportBeforeDark != null) ok = _sw.SetViewport(_settings.SwViewportBeforeDark);
+                if (ok) _settings.SwViewportBeforeDark = null;
+            }
+            if (!ok) Toast("SOLIDWORKS didn't change the viewport background. Try System Options > Colors.", "error");
         }
 
         /// <summary>Called periodically on the UI thread: pushes doc/selection status and theme when changed.</summary>
