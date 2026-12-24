@@ -34,7 +34,7 @@ namespace ClaudeSW.AddIn.Tools
 
         /// <summary>Standard "refs" property used by selection-taking tools.</summary>
         public static SchemaBuilder Refs(this SchemaBuilder s, string description, bool required = false, string name = "refs") =>
-            s.Arr(name, "string", description + " References like \"S1\" (from the context), \"F3\"/\"E7\" (from find_faces/find_edges), or names of features/planes/components.", required);
+            s.Arr(name, "string", description + " IDs or names.", required);
 
         public static SchemaBuilder Points(this SchemaBuilder s) =>
             s.Str("entity_type", "Fallback picking only: FACE, EDGE or VERTEX for `points`.")

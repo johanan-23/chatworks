@@ -24,9 +24,13 @@ function plateImage(): string {
 }
 
 class MockHost {
+  private provider = "openai";
+  private saved = new Set<string>();
+  private wasChatGpt = false;
+  private cancelled = false;
   private signedIn = new URLSearchParams(location.search).get("signedIn") !== "0";
   private conv: Conversation = { id: "mock1", title: "New chat", messages: [] };
-  private settings = { model: "claude-opus-5-5", extendedThinking: false, theme: "system", autoContext: true, allowAdvancedApi: false, confirmDestructive: true, customInstructions: "" };
+  private settings = { model: "gpt-5-mini", effort: null as string | null, theme: "system", autoContext: true, allowAdvancedApi: false, confirmDestructive: true, customInstructions: "" };
   private convs = [
     { id: "a", title: "Bracket with 4 holes", updated: new Date(Date.now() - 3600e3).toISOString(), preview: "Added four Ø6.6 mm clearance holes on a 40 mm pitch." },
     { id: "b", title: "Shaft drawing for workshop", updated: new Date(Date.now() - 86400e3 * 2).toISOString(), preview: "Created a 3-view A3 drawing with a section A-A." },
@@ -39,7 +43,7 @@ class MockHost {
   }
 
   private auth(error?: string, busy = false) {
-    return { signedIn: this.signedIn, provider: "api_key", hint: this.signedIn ? "sk-ant-…9f2c" : null, error: error ?? null, busy };
+    return { signedIn: this.signedIn, provider: this.provider, hint: !this.signedIn ? null : this.provider === "chatgpt" ? "you@example.com" : this.provider === "claude-code" ? "you@example.com (pro)" : "sk-…9f2c", remembered: this.provider === "chatgpt" && !this.signedIn && this.wasChatGpt ? "you@example.com" : null, error: error ?? null, busy };
   }
 
   private async handle(msg: any, emit: Emit) {
@@ -47,28 +51,56 @@ class MockHost {
       case "ready":
         emit({
           type: "init", version: "1.0.0", auth: this.auth(), settings: this.settings,
-          models: [{ id: "claude-opus-5-5", display_name: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5" }],
+          models: [{ id: "gpt-5-mini", display_name: "GPT-5 mini", efforts: ["low", "medium", "high"] }, { id: "gpt-5", display_name: "GPT-5", efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: "gpt-4.1", display_name: "GPT-4.1" }],
           conversations: this.convs, conversation: this.conv, demo: false, theme: { mode: null, background: null },
         });
-        emit({ type: "context", doc: "Part1", docType: "part", selection: 1, selectionLabel: "face" });
-        emit({ type: "mcp.status", code: true, desktop: false, codeInstalled: true, desktopInstalled: true });
+        emit({ type: "context", doc: "Part1", docType: "part", selection: 1, selectionLabel: "Selected face", selectionKey: "face1" });
+        // Dev only: window.mockSelect("Boss-Extrude1") stands in for picking something in SOLIDWORKS.
+        (window as any).mockSelect = (label: string | null) => emit({ type: "context", doc: "Part1", docType: "part", selection: label ? 1 : 0, selectionLabel: label, selectionKey: label });
         break;
+      case "auth.select": {
+        if (this.signedIn) this.saved.add(this.provider);
+        this.provider = msg.provider;
+        this.signedIn = this.saved.has(this.provider);
+        this.settings.model = ({ google: "gemini-2.5-flash", anthropic: "claude-sonnet-4-6", openrouter: "openai/gpt-5-mini", chatgpt: "gpt-6.1-sol", "claude-code": "default" } as Record<string, string>)[this.provider] ?? "gpt-5-mini";
+        emit({ type: "auth", ...this.auth() });
+        emit({ type: "settings", settings: { ...this.settings } });
+        emit({ type: "models", items: [{ id: this.settings.model }] });
+        break;
+      }
       case "auth.signIn":
         emit({ type: "auth", ...this.auth(undefined, true) });
+        this.cancelled = false;
         await wait(700);
-        if ((msg.key ?? "").length < 20) emit({ type: "auth", ...this.auth("That key was rejected by Anthropic. Copy it again from console.anthropic.com.") });
+        if (this.provider === "chatgpt" || this.provider === "claude-code") {
+          await wait(1500);
+          this.signedIn = !this.cancelled;
+          emit({ type: "auth", ...this.auth() });
+          if (this.signedIn && this.provider === "chatgpt" && !this.wasChatGpt) { this.wasChatGpt = true; emit({ type: "auth.welcome" }); }
+          break;
+        }
+        if ((msg.key ?? "").length < 20) emit({ type: "auth", ...this.auth("Check your API key.") });
         else { this.signedIn = true; emit({ type: "auth", ...this.auth() }); }
         break;
-      case "auth.signOut": this.signedIn = false; emit({ type: "auth", ...this.auth() }); break;
+      case "auth.cancel": this.cancelled = true; break;
+      case "auth.signOut": this.saved.delete(this.provider); this.signedIn = false; emit({ type: "auth", ...this.auth() }); break;
       case "settings.set": Object.assign(this.settings, msg.settings); emit({ type: "settings", settings: this.settings }); break;
+      case "sw.dark": emit({ type: "theme", mode: msg.on ? "dark" : "light", background: null, swDark: msg.on }); break;
       case "conv.new": this.conv = { id: "m" + Date.now(), title: "New chat", messages: [] }; emit({ type: "conversation", conversation: this.conv }); break;
       case "conv.list": emit({ type: "conversations", items: this.convs.filter((c) => !msg.search || c.title.toLowerCase().includes(msg.search.toLowerCase())) }); break;
       case "conv.delete": this.convs = this.convs.filter((c) => c.id !== msg.id); emit({ type: "conversations", items: this.convs }); break;
       case "conv.rename": this.convs = this.convs.map((c) => (c.id === msg.id ? { ...c, title: msg.title } : c)); this.conv.title = msg.title; emit({ type: "conversations", items: this.convs }); break;
-      case "conv.open": emit({ type: "toast", message: "Mock: opening saved chats needs the add-in." }); break;
+      case "conv.open": {
+        const c = this.convs.find((x) => x.id === msg.id);
+        this.conv = { id: msg.id, title: c?.title ?? "Chat", messages: [
+          { role: "user", content: [{ type: "text", text: c?.title ?? "Hello" }] },
+          { role: "assistant", content: [{ type: "text", text: c?.preview ?? "" }], stop_reason: "end_turn" },
+        ] };
+        emit({ type: "conversation", conversation: this.conv }); break;
+      }
       case "chat.stop": this.stopFlag = true; this.confirmResolve?.(false); break;
       case "confirm.answer": this.confirmResolve?.(!!msg.approved); break;
-      case "undo.last": emit({ type: "toast", message: "Undid Claude's last changes in Part1." }); break;
+      case "undo.last": emit({ type: "toast", message: "Undid ChatWorks's last changes in Part1." }); break;
       case "chat.send": await this.turn(msg.text, emit); break;
       case "chat.regenerate": await this.turn(null, emit); break;
     }
@@ -96,7 +128,7 @@ class MockHost {
     if (text?.toLowerCase().includes("error")) {
       emit({ type: "stream.request", iteration: 0 });
       await wait(500);
-      emit({ type: "turn.end", outcome: "failed", message: "Can't reach the Anthropic API. Check your internet connection.", errorKind: "network", canUndo: false });
+      emit({ type: "turn.end", outcome: "failed", message: "Can't reach the OpenAI API. Check your internet connection.", errorKind: "network", canUndo: false });
       return;
     }
     emit({ type: "stream.request", iteration: 0 });

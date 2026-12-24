@@ -8,7 +8,7 @@ namespace ClaudeSW.AddIn.Host
     /// <summary>
     /// SOLIDWORKS loads add-ins into its own AppDomain where the probing base is the SOLIDWORKS
     /// folder, and add-ins get no app.config binding redirects. This resolver loads our private
-    /// dependencies (Anthropic SDK, System.Text.Json, WebView2, ...) from the add-in folder, and
+    /// dependencies (System.Text.Json, WebView2, ...) from the add-in folder, and
     /// accepts any version we ship when a different one was requested (acts as a binding redirect).
     /// </summary>
     internal static class AssemblyResolver

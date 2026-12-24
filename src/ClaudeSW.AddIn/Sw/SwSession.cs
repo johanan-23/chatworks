@@ -539,9 +539,8 @@ namespace ClaudeSW.AddIn.Sw
         }
 
         /// <summary>The auto-context block prepended to each user turn.</summary>
-        public string BuildContext(bool useSelection, out int selectionCount)
+        public string BuildContext(bool shareSelection)
         {
-            selectionCount = 0;
             var doc = ActiveDoc;
             var sb = new StringBuilder("<solidworks_context>\n");
             if (doc == null)
@@ -592,13 +591,13 @@ namespace ClaudeSW.AddIn.Sw
             sb.Append("Rebuild errors: ").Append(errors.Count == 0 ? "none" : string.Join("; ", errors.Take(10))).Append('\n');
 
             var sel = CaptureSelection(doc);
-            selectionCount = sel.Count;
             if (sel.Count == 0) sb.Append("Selection: nothing selected.\n");
+            else if (!shareSelection) sb.Append(SelectionNotShared).Append('\n');
             else
             {
                 sb.Append($"Selection ({sel.Count}):\n");
                 foreach (var s in sel) sb.Append($"  {s.Id} = {s.Description}\n");
-                if (useSelection) sb.Append("The user explicitly refers to this selection in their message (\"this\", \"these\", \"the selected ...\").\n");
+                sb.Append("If the user says \"this\", \"these\" or \"the selected ...\", they mean this selection.\n");
             }
             var others = OpenDocuments().Where(d => d.GetTitle() != doc.GetTitle()).Select(d => d.GetTitle()).ToList();
             if (others.Count > 0) sb.Append("Other open documents: ").Append(string.Join(", ", others.Take(10))).Append('\n');
@@ -607,23 +606,121 @@ namespace ClaudeSW.AddIn.Sw
         }
 
         /// <summary>Short status for the composer chip.</summary>
+        public const string SelectionNotShared = "Selection: something is selected, but the user removed it from this message. Don't assume the request is about it.";
+
         public object QuickStatus()
         {
             var doc = ActiveDoc;
-            if (doc == null) return new { doc = (string)null, docType = (string)null, selection = 0, selectionLabel = (string)null };
+            if (doc == null) return new { doc = (string)null, docType = (string)null, selection = 0, selectionLabel = (string)null, selectionKey = (string)null };
             var sm = (SelectionMgr)doc.SelectionManager;
             var n = sm.GetSelectedObjectCount2(-1);
             string label = null;
             if (n == 1)
             {
                 var t = (swSelectType_e)sm.GetSelectedObjectType3(1, -1);
+                label = SelectedName(sm, 1);
+                if (label == null)
+                {
                 label = t.ToString().Replace("swSel", "").ToLowerInvariant().TrimEnd('s');
                 if (label == "verticee" || label == "vertice") label = "vertex";
                 if (label == "datumplane") label = "plane";
                 if (label == "bodyfeature") label = "feature";
+                label = "Selected " + label;
+                }
             }
-            else if (n > 1) label = n + " items";
-            return new { doc = doc.GetTitle(), docType = DocTypes.Name(doc.GetType()), selection = n, selectionLabel = label };
+            else if (n > 1) label = n + " selected items";
+            return new { doc = doc.GetTitle(), docType = DocTypes.Name(doc.GetType()), selection = n, selectionLabel = label, selectionKey = n > 0 ? SelectionKey(doc, sm, n) : null };
+        }
+
+        private static string SelectedName(SelectionMgr sm, int i)
+        {
+            try
+            {
+                var o = sm.GetSelectedObject6(i, -1);
+                return o is Feature f ? f.Name : o is Component2 c ? c.Name2 : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Changes when the user selects something else, so the pane can tell a new selection from the one that was removed.</summary>
+        private static string SelectionKey(ModelDoc2 doc, SelectionMgr sm, int n)
+        {
+            var sb = new StringBuilder(doc.GetTitle()).Append('|').Append(n);
+            for (var i = 1; i <= Math.Min(n, 10); i++)
+            {
+                sb.Append('|').Append(sm.GetSelectedObjectType3(i, -1)).Append(':').Append(SelectedName(sm, i));
+                try
+                {
+                    if (sm.GetSelectionPoint2(i, -1) is Array p) // double[] or object[], depending on the marshaller
+                        sb.Append(string.Join(",", p.Cast<object>().Select(v => Convert.ToDouble(v).ToString("0.######", CultureInfo.InvariantCulture))));
+                }
+                catch { /* some selections have no point */ }
+            }
+            return sb.ToString();
+        }
+
+        // SOLIDWORKS' own theme: System Options > Colors > Background.
+        public const int LightBrightness = (int)swInterfaceBrightnessTheme_e.swInterfaceBrightnessTheme_Light;
+        public const int DarkBrightness = (int)swInterfaceBrightnessTheme_e.swInterfaceBrightnessTheme_Dark;
+        public int InterfaceBrightness => Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBackground);
+        public bool DarkInterface => InterfaceBrightness == DarkBrightness;
+        public bool SetInterfaceBrightness(int value) => Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBackground, value);
+
+        // Viewport background. A system option, not a document scene, so it covers every file without modifying any.
+        // Slate rather than black: the default black model edges stay visible against it.
+        public static readonly ViewportBackground DarkViewport = new ViewportBackground
+        {
+            Appearance = (int)swColorsBackgroundAppearance_e.swColorsBackgroundAppearance_Gradient,
+            Top = 0x362F2B,    // #2B2F36 as COLORREF (0x00BBGGRR)
+            Bottom = 0x5A504A, // #4A505A
+        };
+
+        // Sketches and dimensions are black and pure blue by default, unreadable on the dark viewport.
+        // These also stay visible on a grey part face. COLORREF (0x00BBGGRR).
+        private static readonly Dictionary<int, int> DarkSketchColors = new Dictionary<int, int>
+        {
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsSketchFullyDefined] = 0xF0F0F0,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsSketchUnderDefined] = 0xFFD28C, // #8CD2FF; also feature dimensions
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsConstructionGeometry] = 0xFFD28C,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsNonImportedAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedDrivingAnnotation] = 0xFFFFFF,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsImportedDrivenAnnotation] = 0xC0C0C0,
+            [(int)swUserPreferenceIntegerValue_e.swSystemColorsDimsNotMarkedForDrawing] = 0xFFA0C8, // #C8A0FF
+        };
+
+        public Dictionary<string, int> ReadSketchColors() =>
+            DarkSketchColors.Keys.ToDictionary(id => id.ToString(CultureInfo.InvariantCulture), id => Sw.GetUserPreferenceIntegerValue(id));
+
+        /// <summary>Swaps between the original and the dark-viewport colours. A colour the user changed meanwhile is left alone.</summary>
+        public void SetSketchColors(bool dark, Dictionary<string, int> original)
+        {
+            foreach (var c in DarkSketchColors)
+            {
+                if (!original.TryGetValue(c.Key.ToString(CultureInfo.InvariantCulture), out var before)) continue;
+                if (Sw.GetUserPreferenceIntegerValue(c.Key) == (dark ? before : c.Value))
+                    Sw.SetUserPreferenceIntegerValue(c.Key, dark ? c.Value : before);
+            }
+            ActiveDoc?.GraphicsRedraw2();
+        }
+
+        /// <summary>Drawings share the sketch colours but have light paper.</summary>
+        public bool DrawingActive => ActiveDoc?.GetType() == (int)swDocumentTypes_e.swDocDRAWING;
+
+        public ViewportBackground Viewport => new ViewportBackground
+        {
+            Appearance = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swColorsBackgroundAppearance),
+            Top = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsTopGradientColor),
+            Bottom = Sw.GetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBottomGradientColor),
+        };
+
+        public bool SetViewport(ViewportBackground v)
+        {
+            var ok = Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsTopGradientColor, v.Top)
+                & Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swSystemColorsBottomGradientColor, v.Bottom)
+                & Sw.SetUserPreferenceIntegerValue((int)swUserPreferenceIntegerValue_e.swColorsBackgroundAppearance, v.Appearance);
+            ActiveDoc?.GraphicsRedraw2();
+            return ok;
         }
 
         // ------------------------------------------------------------------ UI state

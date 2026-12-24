@@ -10,7 +10,7 @@ using SolidWorks.Interop.swpublished;
 namespace ClaudeSW.AddIn
 {
     /// <summary>
-    /// SOLIDWORKS add-in entry point. Creates the "Claude" Task Pane tab hosting the chat UI.
+    /// SOLIDWORKS add-in entry point. Creates the "ChatWorks" Task Pane tab hosting the chat UI.
     /// Everything heavy lives in <see cref="PaneSession"/>, loaded only after the dependency
     /// resolver is installed so SOLIDWORKS can find our private assemblies.
     /// </summary>
@@ -21,8 +21,8 @@ namespace ClaudeSW.AddIn
     public sealed class SwAddin : ISwAddin
     {
         public const string AddinGuid = "ABA6C017-84D2-41CD-BD49-E617BE823AB0";
-        public const string Title = "ClaudeWorks";
-        public const string Description = "Chat with Claude in the Task Pane to inspect, build and edit parts, assemblies and drawings.";
+        public const string Title = "ChatWorks";
+        public const string Description = "Chat with AI to inspect, build and edit SOLIDWORKS models.";
 
         private object _session;
 

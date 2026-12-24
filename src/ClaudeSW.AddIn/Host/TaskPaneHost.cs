@@ -29,14 +29,14 @@ namespace ClaudeSW.AddIn.Host
 
         public TaskPaneHost()
         {
-            BackColor = Color.FromArgb(250, 249, 245);
+            BackColor = Color.FromArgb(255, 255, 255);
             Dock = DockStyle.Fill;
             _status = new Label
             {
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Starting Claude…",
-                ForeColor = Color.FromArgb(110, 106, 96),
+                Text = "Starting ChatWorks…",
+                ForeColor = Color.FromArgb(88, 95, 105),
                 Font = new Font("Segoe UI", 9f),
             };
             _web = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = BackColor };
@@ -147,12 +147,12 @@ namespace ClaudeSW.AddIn.Host
             }
             catch (WebView2RuntimeNotFoundException)
             {
-                _status.Text = "Claude needs the Microsoft Edge WebView2 Runtime.\n\nReinstall ClaudeWorks, or install WebView2 from microsoft.com/edge/webview2, then restart SOLIDWORKS.";
+                _status.Text = "ChatWorks needs the Microsoft Edge WebView2 Runtime.\n\nReinstall ChatWorks, or install WebView2 from microsoft.com/edge/webview2, then restart SOLIDWORKS.";
                 Log.Error("WebView2 runtime not found");
             }
             catch (Exception e)
             {
-                _status.Text = "Claude could not start its window.\n" + e.Message + "\n\nSee %APPDATA%\\ClaudeForSolidWorks\\logs.";
+                _status.Text = "ChatWorks could not start its window.\n" + e.Message + "\n\nSee %APPDATA%\\ClaudeForSolidWorks\\logs.";
                 Log.Error("WebView2 init failed", e);
             }
         }

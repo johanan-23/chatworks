@@ -14,6 +14,7 @@ export interface State {
   version: string;
   demo: boolean;
   auth: AuthState;
+  welcome: boolean;
   settings: Settings;
   models: ModelInfo[];
   conversations: ConversationSummary[];
@@ -23,12 +24,10 @@ export interface State {
   tools: Record<string, ToolStatus>;
   confirms: Record<string, ConfirmRequest>;
   context: SwContext;
-  swTheme: { mode: "dark" | "light" | null; background: string | null };
+  swTheme: { mode: "dark" | "light" | null; background: string | null; swDark?: boolean };
   outcome: TurnOutcome | null;
   usage: { last?: Usage; total?: Usage };
   toasts: Toast[];
-  external: { client: string; tool: string; summary: string; isError: boolean; at: number } | null;
-  mcp: { code: boolean; desktop: boolean; codeInstalled: boolean; desktopInstalled: boolean } | null;
 }
 
 const initial: State = {
@@ -36,7 +35,8 @@ const initial: State = {
   version: "",
   demo: false,
   auth: { signedIn: false },
-  settings: { model: "claude-opus-5-5", extendedThinking: false, theme: "system", autoContext: true, allowAdvancedApi: false, confirmDestructive: true, customInstructions: "" },
+  welcome: false,
+  settings: { model: "gpt-5-mini", effort: null, theme: "system", autoContext: true, allowAdvancedApi: false, confirmDestructive: true, customInstructions: "" },
   models: [],
   conversations: [],
   conversation: { id: "", title: "New chat", messages: [] },
@@ -44,13 +44,11 @@ const initial: State = {
   draft: null,
   tools: {},
   confirms: {},
-  context: { doc: null, docType: null, selection: 0, selectionLabel: null },
+  context: { doc: null, docType: null, selection: 0, selectionLabel: null, selectionKey: null },
   swTheme: { mode: null, background: null },
   outcome: null,
   usage: {},
   toasts: [],
-  external: null,
-  mcp: null,
 };
 
 let toastId = 0;
@@ -63,14 +61,16 @@ export function reducer(s: State, m: any): State {
         conversations: m.conversations ?? [], conversation: m.conversation, swTheme: m.theme ?? s.swTheme,
         usage: { last: m.conversation?.last_usage, total: m.conversation?.usage },
       };
-    case "auth": return { ...s, auth: { signedIn: m.signedIn, provider: m.provider, hint: m.hint, error: m.error, busy: m.busy } };
+    case "auth": return { ...s, auth: { signedIn: m.signedIn, provider: m.provider, hint: m.hint, remembered: m.remembered, error: m.error, busy: m.busy } };
+    case "auth.welcome": return { ...s, welcome: true };
+    case "auth.welcome.dismiss": return { ...s, welcome: false };
     case "settings": return { ...s, settings: m.settings };
     case "models": return { ...s, models: m.items ?? [] };
     case "conversations": return { ...s, conversations: m.items ?? [] };
     case "conversation":
       return { ...s, conversation: m.conversation, draft: null, outcome: null, tools: {}, confirms: {}, usage: { last: m.conversation?.last_usage, total: m.conversation?.usage } };
-    case "context": return { ...s, context: { doc: m.doc, docType: m.docType, selection: m.selection ?? 0, selectionLabel: m.selectionLabel } };
-    case "theme": return { ...s, swTheme: { mode: m.mode ?? null, background: m.background ?? null } };
+    case "context": return { ...s, context: { doc: m.doc, docType: m.docType, selection: m.selection ?? 0, selectionLabel: m.selectionLabel, selectionKey: m.selectionKey ?? null } };
+    case "theme": return { ...s, swTheme: { mode: m.mode ?? null, background: m.background ?? null, swDark: !!m.swDark } };
     case "message": {
       const messages = s.conversation.messages.slice();
       const idx = typeof m.index === "number" && m.index >= 0 ? m.index : messages.length;
@@ -105,8 +105,6 @@ export function reducer(s: State, m: any): State {
     case "usage": return { ...s, usage: { last: m.last, total: m.total } };
     case "toast": return { ...s, toasts: [...s.toasts, { id: ++toastId, message: m.message, kind: m.kind }] };
     case "error": return { ...s, toasts: [...s.toasts, { id: ++toastId, message: m.message, kind: "error" }] };
-    case "mcp.status": return { ...s, mcp: { code: !!m.code, desktop: !!m.desktop, codeInstalled: !!m.codeInstalled, desktopInstalled: !!m.desktopInstalled } };
-    case "external": return { ...s, external: { client: m.client, tool: m.tool, summary: m.summary, isError: !!m.isError, at: Date.now() } };
     case "toast.dismiss": return { ...s, toasts: s.toasts.filter((t) => t.id !== m.id) };
     default: return s;
   }

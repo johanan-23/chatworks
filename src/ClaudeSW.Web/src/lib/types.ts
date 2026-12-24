@@ -57,20 +57,22 @@ export interface ConversationSummary {
 
 export interface Settings {
   model: string;
-  extendedThinking: boolean;
+  /** Reasoning effort; null leaves it to the model. */
+  effort: string | null;
   theme: "system" | "light" | "dark";
   autoContext: boolean;
   allowAdvancedApi: boolean;
   confirmDestructive: boolean;
   customInstructions: string;
   allowExternalClients?: boolean;
-  mcpExe?: string;
 }
 
 export interface AuthState {
   signedIn: boolean;
   provider?: string;
   hint?: string | null;
+  /** Account a signed-out provider can sign back in to. */
+  remembered?: string | null;
   error?: string | null;
   busy?: boolean;
 }
@@ -79,6 +81,8 @@ export interface ModelInfo {
   id: string;
   display_name?: string;
   displayName?: string;
+  /** Effort levels the model accepts, lowest first. */
+  efforts?: string[] | null;
 }
 
 export interface SwContext {
@@ -86,6 +90,8 @@ export interface SwContext {
   docType: string | null;
   selection: number;
   selectionLabel: string | null;
+  /** Identifies this selection; changes when something else is selected. */
+  selectionKey: string | null;
 }
 
 export interface ToolStatus {

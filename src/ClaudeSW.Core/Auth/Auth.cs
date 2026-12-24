@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using ClaudeSW.Core.Agent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -10,6 +12,7 @@ namespace ClaudeSW.Core.Auth
     /// <summary>What a model client needs to authenticate a request.</summary>
     public sealed class AuthCredentials
     {
+        public string Provider { get; set; } = "openai";
         public string ApiKey { get; set; }
         public override string ToString() => "AuthCredentials(***)"; // never leak secrets into logs
     }
@@ -18,26 +21,29 @@ namespace ClaudeSW.Core.Auth
     {
         public bool Ok { get; set; }
         public string Error { get; set; }
-        public static AuthResult Success() => new AuthResult { Ok = true };
+        public IReadOnlyList<ModelInfoLite> Models { get; set; }
+        public static AuthResult Success(IReadOnlyList<ModelInfoLite> models = null) => new AuthResult { Ok = true, Models = models };
         public static AuthResult Fail(string error) => new AuthResult { Ok = false, Error = error };
     }
 
     /// <summary>
-    /// Swappable authentication provider. Today only <see cref="ApiKeyAuthProvider"/> ships:
-    /// Anthropic does not permit third-party apps to offer claude.ai (subscription) sign-in
-    /// without prior approval, so there is deliberately no "Sign in with Claude" provider.
+    /// Built-in chat credentials are kept separate from external MCP clients.
     /// </summary>
     public interface IAuthProvider
     {
         string Id { get; }
         string DisplayName { get; }
         bool IsSignedIn { get; }
-        /// <summary>Masked hint safe to show in the UI, e.g. "sk-ant-…9f2c".</summary>
+        /// <summary>Masked hint safe to show in the UI, e.g. "sk-…9f2c".</summary>
         string Hint { get; }
+        /// <summary>Account a signed-out provider can sign back in to, or null.</summary>
+        string Remembered { get; }
+        /// <summary><paramref name="credential"/> is an API key, or a provider-specific sign-in choice.</summary>
         Task<AuthResult> SignInAsync(string credential, CancellationToken ct);
-        void SignOut();
-        /// <summary>Returns credentials or null if not signed in.</summary>
-        AuthCredentials GetCredentials();
+        /// <summary>Returns a notice for the user, or null.</summary>
+        Task<string> SignOutAsync(CancellationToken ct);
+        /// <summary>Returns credentials (renewed when needed) or null if not signed in.</summary>
+        Task<AuthCredentials> GetCredentialsAsync(CancellationToken ct);
     }
 
     /// <summary>Persists small secrets for the current Windows user.</summary>
@@ -103,38 +109,50 @@ namespace ClaudeSW.Core.Auth
         public void Delete(string name) => _d.Remove(name);
     }
 
-    /// <summary>Anthropic Console API key, validated once on sign-in and stored with DPAPI.</summary>
+    /// <summary>Provider-specific API key, validated once on sign-in and stored with DPAPI.</summary>
     public sealed class ApiKeyAuthProvider : IAuthProvider
     {
-        internal const string SecretName = "anthropic_api_key";
+        internal const string SecretName = "openai_api_key";
+        private readonly string _slot;
         private readonly ISecretStore _store;
         private readonly ICredentialValidator _validator;
         private string _cached;
 
-        public ApiKeyAuthProvider(ISecretStore store, ICredentialValidator validator)
+        public ApiKeyAuthProvider(ISecretStore store, ICredentialValidator validator, string provider = "openai")
         {
+            if (!Providers.UsesApiKey(provider)) throw new ArgumentException("Unknown provider.");
+            Id = provider;
+            // Never implicitly reactivate a legacy ClaudeWorks credential.
+            _slot = provider == "openai" ? SecretName : "chatworks_" + provider + "_api_key";
             _store = store;
             _validator = validator;
-            _cached = _store.Load(SecretName);
+            _cached = _store.Load(_slot);
         }
 
-        public string Id => "api_key";
-        public string DisplayName => "Anthropic API key";
+        public string Id { get; }
+        public string DisplayName => Id + " API key";
         public bool IsSignedIn => !string.IsNullOrEmpty(_cached);
         public string Hint => Mask(_cached);
+        public string Remembered => null;
 
         public static string Mask(string key)
         {
             if (string.IsNullOrEmpty(key)) return null;
             var tail = key.Length > 4 ? key.Substring(key.Length - 4) : "";
-            var head = key.StartsWith("sk-ant-", StringComparison.Ordinal) ? "sk-ant-" : "";
+            var head = key.StartsWith("sk-", StringComparison.Ordinal) ? "sk-" : "";
             return head + "…" + tail;
         }
 
         /// <summary>Basic shape check so obvious paste mistakes fail fast without a network call.</summary>
-        public static string ShapeError(string key)
+        public static string ShapeError(string key, string provider = "openai")
         {
             if (string.IsNullOrWhiteSpace(key)) return "Paste your API key.";
+            key = key.Trim();
+            var detected = key.StartsWith("sk-ant-", StringComparison.OrdinalIgnoreCase) ? "anthropic"
+                : key.StartsWith("sk-or-", StringComparison.OrdinalIgnoreCase) ? "openrouter"
+                : key.StartsWith("AIza", StringComparison.Ordinal) || key.StartsWith("AQ.", StringComparison.Ordinal) ? "google"
+                : key.StartsWith("sk-", StringComparison.Ordinal) ? "openai" : null;
+            if (detected == null || detected != provider) return "Check the selected provider and API key.";
             if (key.Trim().Length < 20) return "That key looks too short.";
             if (key.Trim().IndexOfAny(new[] { ' ', '\n', '\r', '\t' }) >= 0) return "The key must not contain spaces.";
             return null;
@@ -143,23 +161,31 @@ namespace ClaudeSW.Core.Auth
         public async Task<AuthResult> SignInAsync(string credential, CancellationToken ct)
         {
             var key = (credential ?? "").Trim();
-            var shape = ShapeError(key);
+            var shape = ShapeError(key, Id);
             if (shape != null) return AuthResult.Fail(shape);
             var result = _validator == null
                 ? AuthResult.Success()
-                : await _validator.ValidateAsync(new AuthCredentials { ApiKey = key }, ct).ConfigureAwait(false);
+                : await _validator.ValidateAsync(new AuthCredentials { Provider = Id, ApiKey = key }, ct).ConfigureAwait(false);
             if (!result.Ok) return result;
-            _store.Save(SecretName, key);
+            _store.Save(_slot, key);
             _cached = key;
-            return AuthResult.Success();
+            return result;
         }
 
         public void SignOut()
         {
-            _store.Delete(SecretName);
+            _store.Delete(_slot);
             _cached = null;
         }
 
-        public AuthCredentials GetCredentials() => IsSignedIn ? new AuthCredentials { ApiKey = _cached } : null;
+        public Task<string> SignOutAsync(CancellationToken ct)
+        {
+            SignOut();
+            return Task.FromResult<string>(null);
+        }
+
+        public Task<AuthCredentials> GetCredentialsAsync(CancellationToken ct) => Task.FromResult(GetCredentials());
+
+        public AuthCredentials GetCredentials() => IsSignedIn ? new AuthCredentials { Provider = Id, ApiKey = _cached } : null;
     }
 }

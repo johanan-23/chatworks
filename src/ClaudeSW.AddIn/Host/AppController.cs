@@ -25,7 +25,19 @@ namespace ClaudeSW.AddIn.Host
         private readonly TaskPaneHost _host;
         private readonly ConversationStore _store = new ConversationStore();
         private readonly SettingsStore _settingsStore = new SettingsStore();
-        private readonly IAuthProvider _auth;
+        private IAuthProvider _auth;
+        private bool _checkingKey;
+        private int _refreshId;
+        private CancellationTokenSource _signInCts;
+        private readonly ClaudeCodeCli _claudeCli = new ClaudeCodeCli();
+        private readonly ClaudeCodeRunner _claude;
+        private IAuthProvider CreateAuth(IModelClient client)
+        {
+            var store = new DpapiSecretStore(AppPaths.Secrets);
+            if (_settings.Provider == Providers.ChatGpt) return new ChatGptAuthProvider(store, (ICredentialValidator)client, TaskPaneHost.OpenExternal);
+            if (_settings.Provider == Providers.ClaudeCode) return new ClaudeCodeAuthProvider(store, _claudeCli);
+            return new ApiKeyAuthProvider(store, (ICredentialValidator)client, _settings.Provider);
+        }
         private readonly IModelClient _client;
         private readonly SwToolExecutor _tools;
         private readonly AgentLoop _loop;
@@ -47,19 +59,16 @@ namespace ClaudeSW.AddIn.Host
         public Settings CurrentSettings => _settings;
         public SwSession Session => _sw;
 
-        /// <summary>Show what an external client (Claude Code / Desktop) just did, in the pane.</summary>
-        public void ExternalActivity(string client, string tool, string summary, bool isError) =>
-            Post("external", new { client, tool, summary, isError });
-
         public AppController(SwSession sw, TaskPaneHost host)
         {
             _sw = sw;
             _host = host;
             _settings = _settingsStore.Load();
-            var anthropic = CreateModelClient();
-            _auth = new ApiKeyAuthProvider(new DpapiSecretStore(AppPaths.Secrets), (ICredentialValidator)anthropic);
+            var client = CreateModelClient();
+            _auth = CreateAuth(client);
+            _models = KnownModels.For(_settings.Provider, _settings.Model);
             var demoScript = Environment.GetEnvironmentVariable("CLAUDESW_DEMO_SCRIPT");
-            _client = anthropic;
+            _client = client;
             if (!string.IsNullOrEmpty(demoScript) && File.Exists(demoScript))
             {
                 try
@@ -73,7 +82,8 @@ namespace ClaudeSW.AddIn.Host
                 catch (Exception e) { Log.Error("Demo script unreadable; using the real API", e); }
             }
             _tools = new SwToolExecutor(sw, host, () => _settings.AllowAdvancedApi);
-            _loop = new AgentLoop(_client, _tools, () => _demo ? new AuthCredentials { ApiKey = "demo" } : _auth.GetCredentials());
+            _loop = new AgentLoop(_client, _tools, ct => _demo ? Task.FromResult(new AuthCredentials { ApiKey = "demo" }) : _auth.GetCredentialsAsync(ct));
+            _claude = new ClaudeCodeRunner(_claudeCli, _loop, Path.Combine(AssemblyResolver.Dir, "ChatWorks.Mcp.exe"));
             _host.MessageReceived += json => Handle(json);
         }
 
@@ -96,8 +106,7 @@ namespace ClaudeSW.AddIn.Host
             catch (Exception e)
             {
                 Log.Error("Isolated model client unavailable; using in-domain client", e);
-                AnthropicModelClient.Diagnostics = msg => Log.Warn(msg);
-                return new AnthropicModelClient();
+                return new ProviderModelClient();
             }
         }
 
@@ -119,13 +128,12 @@ namespace ClaudeSW.AddIn.Host
         private object SettingsDto() => new
         {
             model = _settings.Model,
-            extendedThinking = _settings.ExtendedThinking,
+            effort = _settings.Effort,
             theme = _settings.Theme,
             autoContext = _settings.AutoContext,
             allowAdvancedApi = _settings.AllowAdvancedApi,
             confirmDestructive = _settings.ConfirmDestructive,
             allowExternalClients = _settings.AllowExternalClients,
-            mcpExe = Path.Combine(AssemblyResolver.Dir, "ClaudeSW.Mcp.exe"),
             customInstructions = _settings.CustomInstructions,
         };
 
@@ -134,6 +142,7 @@ namespace ClaudeSW.AddIn.Host
             signedIn = SignedIn,
             provider = _demo ? "demo" : _auth.Id,
             hint = _demo ? "Demo mode (scripted, offline)" : _auth.Hint,
+            remembered = _demo ? null : _auth.Remembered,
             error,
             busy,
         };
@@ -156,8 +165,15 @@ namespace ClaudeSW.AddIn.Host
                 switch (type)
                 {
                     case "ready": OnReady(); break;
-                    case "auth.signIn": _ = SignInAsync(S("key")); break;
-                    case "auth.signOut": _auth.SignOut(); Post("auth", AuthDto()); break;
+                    case "auth.select": SelectProvider(S("provider")); break;
+                    case "auth.signIn":
+                        if (!_demo && !_busy && !_checkingKey && S("provider") == _auth.Id) _ = SignInAsync(S("key"));
+                        break;
+                    case "auth.cancel": _signInCts?.Cancel(); break;
+                    case "auth.signOut":
+                        if (!_demo && !_busy && !_checkingKey && S("provider") == _auth.Id)
+                            _ = SignOutAsync();
+                        break;
                     case "chat.send": _ = SendAsync(S("text"), m.TryGetProperty("attachments", out var att) ? att : default, B("useSelection")); break;
                     case "chat.stop": Stop(); break;
                     case "chat.regenerate": _ = RegenerateAsync(); break;
@@ -174,10 +190,9 @@ namespace ClaudeSW.AddIn.Host
                         break;
                     case "undo.last": _ = UndoLastAsync(); break;
                     case "context.get": PushStatus(force: true); break;
+                    case "sw.dark": SetSolidWorksDark(B("on")); break;
                     case "link.open": TaskPaneHost.OpenExternal(S("url")); break;
                     case "log": Log.Info("UI: " + S("message")); break;
-                    case "mcp.register": _ = RegisterMcpAsync(S("target")); break;
-                    case "mcp.status": PostMcpStatus(); break;
                 }
             }
             catch (Exception e)
@@ -201,14 +216,79 @@ namespace ClaudeSW.AddIn.Host
                 theme = ThemeDto(),
             });
             PushStatus(force: true);
-            PostMcpStatus();
-            if (SignedIn && !_demo) _ = RefreshModelsAsync();
         }
 
         private object ThemeDto()
         {
             var t = _sw.DetectTheme();
-            return new { mode = t?.mode, background = t?.background };
+            return new { mode = t?.mode, background = t?.background, swDark = _sw.DarkInterface };
+        }
+
+        /// <summary>Switches SOLIDWORKS' own interface theme and viewport background. Turning it off goes back to what they were before.</summary>
+        private void SetSolidWorksDark(bool on)
+        {
+            if (on != _sw.DarkInterface)
+            {
+                var before = _sw.InterfaceBrightness;
+                if (!_sw.SetInterfaceBrightness(on ? SwSession.DarkBrightness : _settings.SwBrightnessBeforeDark ?? SwSession.LightBrightness))
+                    Toast("SOLIDWORKS didn't change its theme. Try System Options > Colors > Background.", "error");
+                else
+                {
+                    _settings.SwBrightnessBeforeDark = on ? before : (int?)null;
+                    SetDarkViewport(on);
+                    _settingsStore.Save(_settings);
+                    SyncSketchColors();
+                }
+            }
+            PushStatus(force: true);
+        }
+
+        private bool? _sketchDark; // null until the first sync, so colours left by a crash get corrected
+
+        /// <summary>Light sketch colours for parts and assemblies in the dark viewport, the user's own ones for drawings.</summary>
+        public void SyncSketchColors()
+        {
+            var active = _settings.SwViewportBeforeDark != null && _sw.DarkInterface;
+            var saved = _settings.SwColorsBeforeDark;
+            if (!active && saved == null) return;
+            if (active && _sketchDark == null)
+            {
+                // Before changing anything. Colours already saved are the originals; an update may add more.
+                saved = _sw.ReadSketchColors();
+                foreach (var c in _settings.SwColorsBeforeDark ?? new Dictionary<string, int>()) saved[c.Key] = c.Value;
+                _settings.SwColorsBeforeDark = saved;
+                _settingsStore.Save(_settings);
+            }
+            var dark = active && !_sw.DrawingActive;
+            if (dark != _sketchDark)
+            {
+                _sw.SetSketchColors(dark, saved);
+                _sketchDark = dark;
+            }
+            if (active) return;
+            _settings.SwColorsBeforeDark = null;
+            _sketchDark = null;
+            _settingsStore.Save(_settings);
+        }
+
+        private void SetDarkViewport(bool on)
+        {
+            var current = _sw.Viewport;
+            var isOurs = current.Matches(SwSession.DarkViewport);
+            var ok = true;
+            if (on)
+            {
+                if (isOurs) return; // keep the background saved earlier
+                _settings.SwViewportBeforeDark = current;
+                ok = _sw.SetViewport(SwSession.DarkViewport);
+            }
+            else
+            {
+                // A background the user picked while dark was on stays.
+                if (isOurs && _settings.SwViewportBeforeDark != null) ok = _sw.SetViewport(_settings.SwViewportBeforeDark);
+                if (ok) _settings.SwViewportBeforeDark = null;
+            }
+            if (!ok) Toast("SOLIDWORKS didn't change the viewport background. Try System Options > Colors.", "error");
         }
 
         /// <summary>Called periodically on the UI thread: pushes doc/selection status and theme when changed.</summary>
@@ -234,111 +314,108 @@ namespace ClaudeSW.AddIn.Host
 
         // ------------------------------------------------------------------ auth & models
 
-        private async Task SignInAsync(string key)
+        private void SelectProvider(string provider)
         {
-            Post("auth", AuthDto(busy: true));
-            var r = await _auth.SignInAsync(key, CancellationToken.None);
-            Post("auth", AuthDto(error: r.Ok ? null : r.Error));
-            if (r.Ok) await RefreshModelsAsync();
+            if (_demo || _busy || _checkingKey || provider == _auth.Id || !Providers.IsKnown(provider)) return;
+            _settings.SelectProvider(provider);
+            _auth = CreateAuth(_client);
+            _models = KnownModels.For(provider, _settings.Model);
+            NewConversation();
+            Post("settings", new { settings = SettingsDto() });
+            Post("auth", AuthDto());
+            Post("models", new { items = _models });
+            if (_auth.IsSignedIn) _ = RefreshModelsAsync();
+            _settingsStore.Save(_settings);
         }
 
-        private async Task RefreshModelsAsync()
+        private async Task SignInAsync(string key)
         {
-            if (_demo || !_auth.IsSignedIn) { Post("models", new { items = _models }); return; }
+            _checkingKey = true;
+            _signInCts = new CancellationTokenSource();
+            Post("auth", AuthDto(busy: true));
             try
             {
-                var list = await _client.ListModelsAsync(_auth.GetCredentials(), CancellationToken.None);
-                // Current models first in a sensible order, then anything else the account has.
-                var order = KnownModels.Fallback.Select(f => f.Id).ToList();
-                _models = list.OrderBy(x => order.IndexOf(x.Id) < 0 ? 100 : order.IndexOf(x.Id)).ToList();
-                if (_models.Count == 0) _models = KnownModels.Fallback;
+                var result = await _auth.SignInAsync(key, _signInCts.Token);
+                if (result.Ok && result.Models != null) SetModels(result.Models);
+                Post("auth", AuthDto(error: result.Error));
+                if (result.Ok && (_auth as ChatGptAuthProvider)?.FirstSignIn == true) Post("auth.welcome");
             }
-            catch (ModelApiException e)
+            catch (Exception e)
             {
-                Log.Warn("Model list failed: " + e.Message);
-                if (e.Kind == ModelErrorKind.Auth) Post("auth", AuthDto(error: e.Message));
+                Log.Warn("Sign-in failed: " + e.GetType().Name);
+                Post("auth", AuthDto(error: "Could not finish or save this sign-in. Check your connection and Windows profile."));
+            }
+            finally { _checkingKey = false; _signInCts = null; }
+        }
+
+        private async Task SignOutAsync()
+        {
+            _checkingKey = true;
+            _refreshId++;
+            Post("auth", AuthDto(busy: true));
+            string notice = null;
+            try { notice = await _auth.SignOutAsync(CancellationToken.None); }
+            catch (Exception e)
+            {
+                Log.Warn("Sign-out failed: " + e.GetType().Name);
+                notice = "Could not finish signing out. Try again.";
+            }
+            finally { _checkingKey = false; }
+            Post("auth", AuthDto());
+            if (notice != null) Toast(notice);
+        }
+
+        private void SetModels(IReadOnlyList<ModelInfoLite> models)
+        {
+            if (models.Count == 0) return;
+            _models = models;
+            if (!_models.Any(m => m.Id == _settings.Model))
+            {
+                _settings.Model = _models[0].Id;
+                _settingsStore.Save(_settings);
+                Post("settings", new { settings = SettingsDto() });
             }
             Post("models", new { items = _models });
         }
 
-        private const string McpServerName = "solidworks-addin";
-
-        /// <summary>Is the bridge registered with Claude Code (user scope) / Claude Desktop, and are they installed?</summary>
-        private static object McpStatus()
+        private async Task RefreshModelsAsync()
         {
-            var home = System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
-            var roaming = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData);
-            var local = System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData);
-
-            bool HasServer(string file, string section)
+            if (_demo || !_auth.IsSignedIn) return;
+            var id = ++_refreshId;
+            try
             {
-                try
-                {
-                    if (!File.Exists(file)) return false;
-                    using (var d = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { AllowTrailingCommas = true }))
-                        return d.RootElement.TryGetProperty(section, out var servers) && servers.ValueKind == JsonValueKind.Object &&
-                               servers.TryGetProperty(McpServerName, out _);
-                }
-                catch { return false; }
+                var list = _auth is ClaudeCodeAuthProvider claude
+                    ? await claude.ListModelsAsync(CancellationToken.None)
+                    : await _client.ListModelsAsync(await _auth.GetCredentialsAsync(CancellationToken.None), CancellationToken.None);
+                if (id == _refreshId) SetModels(list);
             }
-
-            var claudeJson = Path.Combine(home, ".claude.json");
-            var codeInstalled = File.Exists(claudeJson) || File.Exists(Path.Combine(home, ".local", "bin", "claude.exe"));
-            var desktopFiles = new List<string> { Path.Combine(roaming, "Claude", "claude_desktop_config.json") };
-            var packages = Path.Combine(local, "Packages");
-            if (Directory.Exists(packages))
-                desktopFiles.AddRange(Directory.GetDirectories(packages, "Claude_*").Select(d => Path.Combine(d, "LocalCache", "Roaming", "Claude", "claude_desktop_config.json")));
-            var desktopInstalled = desktopFiles.Any(f => Directory.Exists(Path.GetDirectoryName(f)));
-            return new
+            catch (Exception e)
             {
-                code = HasServer(claudeJson, "mcpServers"),
-                desktop = desktopFiles.Any(f => HasServer(f, "mcpServers")),
-                codeInstalled,
-                desktopInstalled,
-            };
-        }
-
-        private void PostMcpStatus()
-        {
-            try { Post("mcp.status", McpStatus()); } catch (Exception e) { Log.Warn("MCP status: " + e.Message); }
-        }
-
-        /// <summary>Runs ClaudeSW.Mcp.exe --register-claude-code / --register-claude-desktop for the user.</summary>
-        private async Task RegisterMcpAsync(string target)
-        {
-            var exe = Path.Combine(AssemblyResolver.Dir, "ClaudeSW.Mcp.exe");
-            if (!File.Exists(exe)) { Toast("ClaudeSW.Mcp.exe is missing from the install folder. Reinstall ClaudeWorks.", "error"); return; }
-            var arg = target == "desktop" ? "--register-claude-desktop" : "--register-claude-code";
-            var result = await Task.Run(() =>
-            {
-                var psi = new System.Diagnostics.ProcessStartInfo(exe, arg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-                using (var p = System.Diagnostics.Process.Start(psi))
-                {
-                    var o = (p.StandardOutput.ReadToEnd() + " " + p.StandardError.ReadToEnd()).Trim();
-                    p.WaitForExit(60000);
-                    return (p.ExitCode, o);
-                }
-            });
-            Log.Info($"MCP register {target}: {result.Item1} {result.Item2}");
-            PostMcpStatus();
-            var who = target == "desktop" ? "Claude Desktop can now control SOLIDWORKS. Restart Claude Desktop, then chat there." : "Claude Code can now control SOLIDWORKS. Start a new Claude Code session and chat there.";
-            Toast(result.Item1 == 0 ? who : "Couldn't set it up automatically: " + result.Item2, result.Item1 == 0 ? "info" : "error");
+                if (id == _refreshId)
+                    Post("auth", AuthDto(error: e is ModelApiException ? e.Message : "Unable to refresh models."));
+            }
         }
 
         // ------------------------------------------------------------------ conversations
 
         private void NewConversation()
         {
-            if (_busy) { Toast("Wait for Claude to finish, or press Stop."); return; }
+            if (_busy) { Toast("Wait for ChatWorks to finish, or press Stop."); return; }
             _conv = new Conversation { Model = _settings.Model };
             PostConversation();
         }
 
         private void OpenConversation(string id)
         {
-            if (_busy) { Toast("Wait for Claude to finish, or press Stop."); return; }
+            if (_busy) { Toast("Wait for ChatWorks to finish, or press Stop."); return; }
             var c = _store.Load(id);
             if (c == null) { Toast("That chat no longer exists."); PostConversations(); return; }
+            var owner = c.Provider ?? (c.Model?.StartsWith("claude-", StringComparison.Ordinal) == true ? "anthropic" : "openai");
+            if (!_demo && owner != _auth.Id)
+            {
+                Toast("Switch to " + owner + " in Settings to open this chat.");
+                return;
+            }
             _conv = c;
             PostConversation();
         }
@@ -353,8 +430,9 @@ namespace ClaudeSW.AddIn.Host
 
         private void UpdateSettings(JsonElement s)
         {
-            if (s.TryGetProperty("model", out var v) && v.ValueKind == JsonValueKind.String) _settings.Model = v.GetString();
-            if (s.TryGetProperty("extendedThinking", out v)) _settings.ExtendedThinking = v.ValueKind == JsonValueKind.True;
+            if (!_busy && s.TryGetProperty("model", out var v) && v.ValueKind == JsonValueKind.String && _models.Any(m => m.Id == v.GetString())) _settings.Model = v.GetString();
+            if (s.TryGetProperty("effort", out v))
+                _settings.Effort = v.ValueKind == JsonValueKind.String && EffortLevels.IsKnown(v.GetString()) ? v.GetString() : null;
             if (s.TryGetProperty("theme", out v) && v.ValueKind == JsonValueKind.String) _settings.Theme = v.GetString();
             if (s.TryGetProperty("autoContext", out v)) _settings.AutoContext = v.ValueKind == JsonValueKind.True;
             if (s.TryGetProperty("allowAdvancedApi", out v)) _settings.AllowAdvancedApi = v.ValueKind == JsonValueKind.True;
@@ -367,12 +445,12 @@ namespace ClaudeSW.AddIn.Host
 
         // ------------------------------------------------------------------ chat
 
-        private Block ContextBlock(bool useSelection)
+        private Block ContextBlock(bool shareSelection)
         {
-            if (!_settings.AutoContext && !useSelection) return null;
+            if (!_settings.AutoContext && !shareSelection) return null;
             try
             {
-                var text = _sw.BuildContext(useSelection, out _);
+                var text = _sw.BuildContext(shareSelection);
                 return new Block { Type = Block.TextType, Text = text, UiHidden = true };
             }
             catch (Exception e)
@@ -404,7 +482,7 @@ namespace ClaudeSW.AddIn.Host
 
         private async Task SendAsync(string text, JsonElement attachments, bool useSelection)
         {
-            if (_busy) { Toast("Claude is still working. Press Stop to interrupt."); return; }
+            if (_busy) { Toast("ChatWorks is still working. Press Stop to interrupt."); return; }
             if (!SignedIn) { Post("auth", AuthDto(error: "Sign in to start chatting.")); return; }
             var blocks = new List<Block>();
             var ctx = ContextBlock(useSelection);
@@ -412,6 +490,7 @@ namespace ClaudeSW.AddIn.Host
             if (!string.IsNullOrWhiteSpace(text)) blocks.Add(Block.OfText(text.Trim()));
             blocks.AddRange(Attachments(attachments));
             if (!blocks.Any(b => b.UiHidden != true)) return;
+            _conv.Provider = _auth.Id;
             if (_conv.Model == null) _conv.Model = _settings.Model;
             _conv.Messages.Add(new ChatMessage { Role = "user", Content = blocks });
             Post("message", new { index = _conv.Messages.Count - 1, message = _conv.Messages.Last() });
@@ -423,7 +502,8 @@ namespace ClaudeSW.AddIn.Host
         private void RefreshContext(ChatMessage human)
         {
             var hidden = human.Content.FindIndex(b => b.UiHidden == true);
-            var ctx = ContextBlock(false);
+            // A selection the user removed from this message stays out when it is sent again.
+            var ctx = ContextBlock(_settings.AutoContext && (hidden < 0 || human.Content[hidden].Text?.Contains(SwSession.SelectionNotShared) != true));
             if (hidden >= 0 && ctx != null) human.Content[hidden] = ctx;
         }
 
@@ -451,6 +531,13 @@ namespace ClaudeSW.AddIn.Host
             await RunTurnAsync(text);
         }
 
+        /// <summary>SOLIDWORKS is closing: end a running reply or sign-in and the programs they started.</summary>
+        public void Shutdown()
+        {
+            _signInCts?.Cancel();
+            Stop();
+        }
+
         private void Stop()
         {
             _cts?.Cancel();
@@ -467,7 +554,7 @@ namespace ClaudeSW.AddIn.Host
             var opts = new AgentOptions
             {
                 Model = _demo ? "demo" : _settings.Model,
-                ExtendedThinking = _settings.ExtendedThinking,
+                Effort = EffortLevels.For(_models.FirstOrDefault(m => m.Id == _settings.Model), _settings.Effort),
                 SystemPrompt = SystemPrompt.Build(_settings.CustomInstructions),
                 MaxTokens = _settings.MaxTokens,
             };
@@ -478,7 +565,9 @@ namespace ClaudeSW.AddIn.Host
             try
             {
                 await _tools.BeginTurnAsync(label);
-                result = await Task.Run(() => _loop.RunAsync(_conv, opts, observer, ct));
+                result = await Task.Run(() => !_demo && _auth.Id == Providers.ClaudeCode
+                    ? _claude.RunAsync(_conv, opts, observer, ct)
+                    : _loop.RunAsync(_conv, opts, observer, ct));
             }
             catch (Exception e)
             {
@@ -511,7 +600,7 @@ namespace ClaudeSW.AddIn.Host
 
         private async Task UndoLastAsync()
         {
-            if (_busy) { Toast("Wait for Claude to finish first."); return; }
+            if (_busy) { Toast("Wait for ChatWorks to finish first."); return; }
             try { Toast(await _tools.UndoLastAsync()); }
             catch (Exception e) { Toast("Undo failed: " + e.Message, "error"); }
             Post("undo.state", new { canUndo = _tools.Undo.CanUndo });

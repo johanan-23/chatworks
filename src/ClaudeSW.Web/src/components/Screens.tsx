@@ -1,62 +1,143 @@
-import { useState } from "react";
+import { USAGE_URL, dataDestination, providerInfo, providers, usesApiKey } from "../lib/providers";
+import { useEffect, useRef, useState } from "react";
 import { send } from "../lib/bridge";
 import type { State } from "../lib/store";
-import { Key, Spark } from "./Icons";
-import { McpSetup } from "./McpSetup";
+import { Chevron, Gear, Spark } from "./Icons";
 
-export function SignIn({ s }: { s: State }) {
+const BLURB: Record<string, string> = {
+  chatgpt: "Use the plan you already pay for",
+  "claude-code": "Use Claude Code on this PC",
+};
+
+/** First screen without an account: pick how to connect, then straight into the chat. */
+export function SignIn({ s, expand, onSettings }: { s: State; expand: boolean; onSettings: () => void }) {
+  const [open, setOpen] = useState<string | null>(expand || s.auth.busy || s.auth.error || s.auth.remembered ? s.auth.provider ?? null : null);
+  const pick = (id: string) => {
+    if (s.auth.busy) return;
+    if (open === id) { setOpen(null); return; }
+    if (id !== s.auth.provider) send({ type: "auth.select", provider: id });
+    setOpen(id);
+  };
+  const row = (p: (typeof providers)[number]) => {
+    const active = open === p.id;
+    return (
+      <li key={p.id} className={active ? "bg-sunk" : ""}>
+        <button className="flex w-full items-center gap-3 px-3.5 py-3 text-left hover:bg-ink/[0.04] disabled:opacity-50" aria-expanded={active} disabled={!!s.auth.busy && !active} onClick={() => pick(p.id)}>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{p.label}</span>
+            {BLURB[p.id] && <span className="block text-xs text-muted">{BLURB[p.id]}</span>}
+          </span>
+          <Chevron size={15} className={`shrink-0 text-faint transition-transform ${active ? "rotate-90" : ""}`} />
+        </button>
+        {active && s.auth.provider === p.id && (
+          <div className="px-3.5 pb-3.5">
+            {usesApiKey(p.id) ? <ApiKeyForm key={p.id} s={s} /> : <AccountForm s={s} />}
+            <p className="mt-3 text-xs text-muted">Messages, model context and attachments go to {dataDestination(p.id)}.</p>
+          </div>
+        )}
+      </li>
+    );
+  };
+  const list = "divide-y divide-line overflow-hidden rounded-2xl border border-line";
+  return (
+    <main className="flex h-full flex-col">
+      <div className="flex h-12 shrink-0 items-center justify-end px-2">
+        <button className="icon-btn" title="Settings" aria-label="Settings" onClick={onSettings}><Gear size={18} /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 pb-8">
+        <div className="mx-auto flex min-h-full max-w-[400px] flex-col justify-center">
+          <Spark size={36} />
+          <h1 className="mt-4 font-display text-xl font-semibold">Chat with your SOLIDWORKS model</h1>
+          <p className="mt-1.5 text-muted">Describe a part, ask about a design or request a change. Connect an AI account to start.</p>
+          <ul className={`mt-6 ${list}`}>{providers.filter((p) => !usesApiKey(p.id)).map(row)}</ul>
+          <h2 className="mb-2 mt-5 text-sm text-muted">Or use an API key</h2>
+          <ul className={list}>{providers.filter((p) => usesApiKey(p.id)).map(row)}</ul>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** Sign-in for providers that use an account instead of an API key. */
+export function AccountForm({ s }: { s: State }) {
+  const chatgpt = s.auth.provider === "chatgpt";
+  const busy = !!s.auth.busy;
+  const signIn = (key = "") => send({ type: "auth.signIn", key, provider: s.auth.provider });
+  return (
+    <div className="space-y-2.5">
+      <p className="text-sm text-muted">
+        {chatgpt
+          ? "Use your ChatGPT plan in ChatWorks. Sign in with your browser; eligible requests count toward your plan or credits. ChatWorks itself is free."
+          : "ChatWorks runs the Claude Code program installed on this PC with the account it is signed in to. If needed, Claude Code opens its own sign-in page. ChatWorks never sees your Claude sign-in."}
+      </p>
+      {s.auth.error && <p className="text-sm text-bad" role="alert">{s.auth.error}</p>}
+      {busy ? (
+        <div className="flex items-center justify-between gap-2 text-sm text-muted" role="status">
+          <span>Waiting for sign-in. Finish in your browser if a page opened.</span>
+          <button className="btn btn-ghost" onClick={() => send({ type: "auth.cancel" })}>Cancel</button>
+        </div>
+      ) : chatgpt ? <>
+        <button className="btn w-full border border-white/15 bg-black py-2.5 text-white hover:opacity-90" data-oai-siwc-button="" onClick={() => signIn()}>Continue with ChatGPT</button>
+        {s.auth.remembered && <div className="flex items-center justify-between gap-2 text-xs text-muted">
+          <span className="min-w-0 truncate">Last used: {s.auth.remembered}</span>
+          <button className="shrink-0 text-accent underline underline-offset-2" onClick={() => signIn("new")}>Use a different account</button>
+        </div>}
+      </> : <>
+        <button className="btn btn-primary w-full py-2" onClick={() => signIn()}>Connect Claude Code</button>
+        <div className="flex justify-between gap-2 text-xs">
+          <button className="text-accent underline underline-offset-2" onClick={() => send({ type: "link.open", url: providerInfo("claude-code").url })}>Get Claude Code</button>
+          <button className="text-accent underline underline-offset-2" title="Only used when Claude Code is not signed in yet" onClick={() => signIn("console")}>Sign in with Anthropic Console</button>
+        </div>
+      </>}
+    </div>
+  );
+}
+
+export function ChatGptWelcome({ onClose }: { onClose: () => void }) {
+  const ok = useRef<HTMLButtonElement>(null);
+  useEffect(() => ok.current?.focus(), []);
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="welcome-title"
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className="w-full max-w-[340px] space-y-3 rounded-2xl bg-surface p-5 shadow-2xl">
+        <h2 id="welcome-title" className="font-semibold">You're using your ChatGPT plan</h2>
+        <p className="text-sm text-muted">Eligible requests in ChatWorks use your ChatGPT plan. You can manage usage in ChatGPT settings.</p>
+        <div className="flex justify-end gap-1.5">
+          <button className="btn btn-ghost" onClick={() => send({ type: "link.open", url: USAGE_URL })}>Manage usage</button>
+          <button ref={ok} className="btn btn-primary" onClick={onClose}>Got it</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ApiKeyForm({ s }: { s: State }) {
   const [key, setKey] = useState("");
   const busy = !!s.auth.busy;
+  const provider = providerInfo(s.auth.provider);
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-5 py-8">
-      <div className="mx-auto w-full max-w-[340px] flex-1">
-        <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-clay text-white"><Spark size={20} /></div>
-        <h1 className="mt-4 text-xl font-semibold tracking-[-0.01em]">ClaudeWorks</h1>
-        <p className="mt-1.5 text-muted">
-          Build and edit parts, assemblies and drawings by describing them. Claude sees your active model and selection.
-        </p>
         <form
-          className="mt-6 space-y-2"
-          onSubmit={(e) => { e.preventDefault(); if (key.trim()) send({ type: "auth.signIn", key }); }}
+          className="space-y-2.5"
+          onSubmit={(e) => { e.preventDefault(); if (key.trim()) send({ type: "auth.signIn", key, provider: provider.id }); }}
         >
-          <label htmlFor="key" className="block text-sm font-medium">Anthropic API key</label>
+          <label htmlFor="key" className="block text-sm font-medium">{provider.label} API key</label>
           <input
-            id="key" type="password" autoComplete="off" spellCheck={false} placeholder="sk-ant-..." className="field font-mono text-sm"
-            value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} autoFocus
+            id="key" type="password" autoComplete="off" spellCheck={false} placeholder={provider.hint} className="field font-mono text-sm"
+            value={key} onChange={(e) => setKey(e.target.value)} disabled={busy}
             aria-invalid={!!s.auth.error} aria-describedby="key-help"
           />
           {s.auth.error && <p className="text-sm text-bad" role="alert">{s.auth.error}</p>}
           <button className="btn btn-primary w-full py-2" disabled={busy || !key.trim()}>
-            {busy ? "Checking key…" : "Sign in"}
+            {busy ? "Checking key…" : "Save API key"}
           </button>
           <p id="key-help" className="pt-1 text-sm text-muted">
             Create a key in the{" "}
-            <a className="text-clay underline underline-offset-2" href="https://console.anthropic.com/settings/keys"
-               onClick={(e) => { e.preventDefault(); send({ type: "link.open", url: "https://console.anthropic.com/settings/keys" }); }}>
-              Anthropic Console
+            <a className="text-accent underline underline-offset-2" href={provider.url}
+               onClick={(e) => { e.preventDefault(); send({ type: "link.open", url: provider.url }); }}>
+              {provider.label} dashboard
             </a>. Usage is billed to that account.
           </p>
         </form>
-        <div className="mt-6 border-t border-line pt-4">
-          <h2 className="text-sm font-medium">No API key? Use Claude Code or Claude Desktop</h2>
-          <p className="mt-0.5 text-sm text-muted">
-            On your Claude plan, Claude Code or Claude Desktop can control SOLIDWORKS through this add-in.
-            You chat in their window, not here. They can see your model and selection, and what they do shows up in this pane.
-          </p>
-          <div className="mt-2"><McpSetup s={s} /></div>
-          {s.external && (
-            <p className={`mt-2 text-sm ${s.external.isError ? "text-bad" : "text-muted"}`}>{s.external.client}: {s.external.summary}</p>
-          )}
-        </div>
-        <div className="mt-6 flex gap-2 rounded-md bg-sunk p-2.5 text-sm text-muted">
-          <Key size={15} className="mt-0.5 shrink-0" />
-          <span>Your key is encrypted for your Windows account and only sent to api.anthropic.com. It never leaves this PC otherwise.</span>
-        </div>
-      </div>
-      <p className="mx-auto mt-6 max-w-[340px] text-center text-xs text-faint">
-        Signing in with a Claude Pro or Max plan isn't available to third-party apps, so this add-in uses API keys.
-      </p>
-    </div>
   );
 }
 
@@ -89,26 +170,16 @@ const SUGGESTIONS: Record<string, { label: string; prompt: string }[]> = {
 
 export function EmptyState({ s }: { s: State }) {
   const kind = s.context.docType && SUGGESTIONS[s.context.docType] ? s.context.docType : "none";
-  const heading = s.context.doc ? `What should we do with ${s.context.doc}?` : "What are we designing?";
   return (
-    <div className="flex flex-1 flex-col justify-end overflow-y-auto px-4 pb-4">
-      <div className="mx-auto w-full max-w-[520px]">
-        <div className="text-clay"><Spark size={22} /></div>
-        <h2 className="mt-3 text-xl font-semibold tracking-[-0.01em]">{heading}</h2>
-        <p className="mt-1 text-muted">
-          {s.context.doc
-            ? "Claude can read the feature tree and your selection, change the model and take screenshots to check its work."
-            : "Describe a part and Claude will model it step by step, or open a model and ask about it."}
-        </p>
-        <div className="mt-4 divide-y divide-line border-y border-line">
+    <div className="flex-1 overflow-y-auto px-4">
+      <div className="mx-auto flex min-h-full max-w-[520px] flex-col items-center justify-center py-6 text-center">
+        <Spark size={36} />
+        <h1 className="mt-4 text-balance font-display text-xl font-semibold">{s.context.doc ? "What should we change?" : "What are we designing?"}</h1>
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
           {SUGGESTIONS[kind].map((x) => (
-            <button
-              key={x.label}
-              className="block w-full py-2 text-left hover:bg-sunk/60"
-              onClick={() => window.dispatchEvent(new CustomEvent("composer-fill", { detail: x.prompt }))}
-            >
-              <span className="block text-sm font-medium">{x.label}</span>
-              <span className="block truncate text-sm text-muted">{x.prompt}</span>
+            <button key={x.label} title={x.prompt} className="rounded-full border border-line px-3.5 py-1.5 text-sm text-muted transition-colors hover:bg-ink/[0.05] hover:text-ink"
+              onClick={() => window.dispatchEvent(new CustomEvent("composer-fill", { detail: x.prompt }))}>
+              {x.label}
             </button>
           ))}
         </div>

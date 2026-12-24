@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Talks MCP (stdio JSON-RPC) to ClaudeSW.Mcp.exe exactly like Claude Code does, and builds the
+  Talks MCP (stdio JSON-RPC) to ChatWorks.Mcp.exe exactly like Claude Code does, and builds the
   acceptance plate through it. SOLIDWORKS with the add-in must be running.
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\src\ClaudeSW.AddIn\bin\Debug\net48\ClaudeSW.Mcp.exe"),
+    [string]$Exe = (Join-Path $PSScriptRoot "..\src\ClaudeSW.AddIn\bin\Debug\net48\ChatWorks.Mcp.exe"),
     [string]$OutDir = (Join-Path $env:TEMP "claude-sw-mcp")
 )
 $ErrorActionPreference = "Stop"

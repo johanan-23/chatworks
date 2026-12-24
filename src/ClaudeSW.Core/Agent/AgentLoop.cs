@@ -27,7 +27,7 @@ namespace ClaudeSW.Core.Agent
     {
         public string Model { get; set; } = KnownModels.Default;
         public string SystemPrompt { get; set; }
-        public bool ExtendedThinking { get; set; }
+        public string Effort { get; set; }
         public int MaxTokens { get; set; } = 32000;
         public int MaxIterations { get; set; } = 40;
     }
@@ -49,9 +49,12 @@ namespace ClaudeSW.Core.Agent
     {
         private readonly IModelClient _client;
         private readonly IToolExecutor _tools;
-        private readonly Func<AuthCredentials> _credentials;
+        private readonly Func<CancellationToken, Task<AuthCredentials>> _credentials;
 
         public AgentLoop(IModelClient client, IToolExecutor tools, Func<AuthCredentials> credentials)
+            : this(client, tools, _ => Task.FromResult(credentials())) { }
+
+        public AgentLoop(IModelClient client, IToolExecutor tools, Func<CancellationToken, Task<AuthCredentials>> credentials)
         {
             _client = client;
             _tools = tools;
@@ -70,15 +73,16 @@ namespace ClaudeSW.Core.Agent
                 ModelResponse resp;
                 try
                 {
+                    var credentials = await _credentials(ct).ConfigureAwait(false);
                     resp = await _client.StreamAsync(new ModelRequest
                     {
                         Model = opts.Model,
                         SystemPrompt = opts.SystemPrompt,
                         Tools = tools,
                         Messages = conv.Messages.ToList(),
-                        ExtendedThinking = opts.ExtendedThinking,
+                        Effort = opts.Effort,
                         MaxTokens = opts.MaxTokens,
-                    }, _credentials(), partial, ct).ConfigureAwait(false);
+                    }, credentials, partial, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -117,13 +121,13 @@ namespace ClaudeSW.Core.Agent
                     return new TurnResult
                     {
                         Outcome = TurnOutcome.Refused,
-                        Message = "Claude declined this request" + (string.IsNullOrEmpty(resp.RefusalExplanation) ? "." : ": " + resp.RefusalExplanation),
+                        Message = "ChatWorks declined this request" + (string.IsNullOrEmpty(resp.RefusalExplanation) ? "." : ": " + resp.RefusalExplanation),
                     };
 
                 if (toolUses.Count == 0)
                 {
                     if (resp.StopReason == "max_tokens")
-                        return new TurnResult { Outcome = TurnOutcome.MaxTokens, Message = "The response hit the length limit. Ask Claude to continue." };
+                        return new TurnResult { Outcome = TurnOutcome.MaxTokens, Message = "The response hit the length limit. Ask ChatWorks to continue." };
                     return new TurnResult { Outcome = TurnOutcome.Completed };
                 }
 
@@ -146,6 +150,12 @@ namespace ClaudeSW.Core.Agent
             }
             return new TurnResult { Outcome = TurnOutcome.IterationLimit, Message = $"Stopped after {opts.MaxIterations} steps. Say \"continue\" to keep going." };
         }
+
+        internal IReadOnlyList<ToolSpec> Tools => _tools.GetTools();
+
+        /// <summary>Runs one call with the same validation, confirmation and reporting as the loop.</summary>
+        internal Task<Block> RunToolAsync(Block toolUse, IAgentObserver obs, CancellationToken ct) =>
+            RunToolAsync(toolUse, Tools.ToDictionary(t => t.Name, StringComparer.Ordinal), false, obs, ct);
 
         private async Task<Block> RunToolAsync(Block tu, Dictionary<string, ToolSpec> byName, bool truncated, IAgentObserver obs, CancellationToken ct)
         {
@@ -176,7 +186,7 @@ namespace ClaudeSW.Core.Agent
             obs?.OnToolStart(tu, description ?? spec.Name);
 
             string question = null;
-            try { question = spec.ConfirmMessage != null ? spec.ConfirmMessage(args) : (spec.Destructive ? $"Allow Claude to run {spec.Name}?" : null); }
+            try { question = spec.ConfirmMessage != null ? spec.ConfirmMessage(args) : (spec.Destructive ? $"Allow ChatWorks to run {spec.Name}?" : null); }
             catch (ToolException e) { return Report(tu, ToolOutput.Error(e.Message), obs, started: true); }
             if (question != null)
             {
@@ -211,7 +221,7 @@ namespace ClaudeSW.Core.Agent
             };
         }
 
-        private static Block ErrorResult(string id, string message) => new Block
+        internal static Block ErrorResult(string id, string message) => new Block
         {
             Type = Block.ToolResultType,
             ToolUseId = id,

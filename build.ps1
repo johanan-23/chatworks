@@ -2,7 +2,7 @@
 .SYNOPSIS
   One-command build: web UI -> add-in (Release) -> unit tests -> installer.
 .EXAMPLE
-  .\build.ps1                 # everything, output: installer\output\ClaudeWorks-Setup.exe
+  .\build.ps1                 # everything, output: installer\output\ChatWorks-Setup.exe
   .\build.ps1 -SkipInstaller  # just build + test
   .\build.ps1 -Sign "signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a `$f"
 .NOTES
@@ -36,10 +36,12 @@ if (-not (Test-Path node_modules)) { & $npm ci --no-audit --no-fund; if ($LASTEX
 Pop-Location
 
 Step "Add-in ($Configuration)"
+& $dotnet restore "$root\src\ClaudeSW.Mcp\ClaudeSW.Mcp.csproj" -v q
+if ($LASTEXITCODE) { throw "MCP restore failed" }
 & $dotnet build "$root\src\ClaudeSW.AddIn\ClaudeSW.AddIn.csproj" -c $Configuration -nologo -v q "/p:SwInstallDir=$SwInstallDir"
 if ($LASTEXITCODE) { throw "add-in build failed" }
 $out = "$root\src\ClaudeSW.AddIn\bin\$Configuration\net48"
-foreach ($f in "ClaudeSW.AddIn.dll", "ClaudeSW.AddIn.dll.config", "ClaudeSW.Mcp.exe", "ClaudeSW.Mcp.exe.config", "Anthropic.dll", "runtimes\win-x64\native\WebView2Loader.dll", "icons\pane_20.png") {
+foreach ($f in "ClaudeSW.AddIn.dll", "ClaudeSW.AddIn.dll.config", "ChatWorks.Mcp.exe", "ChatWorks.Mcp.exe.config", "runtimes\win-x64\native\WebView2Loader.dll", "icons\pane_20.png") {
     if (-not (Test-Path "$out\$f")) { throw "missing build output: $f" }
 }
 
@@ -61,7 +63,7 @@ if (-not $SkipInstaller) {
     $ver = "{0}.{1}.{2}" -f $version.Major, $version.Minor, $version.Build
     $args = @("/Q", "/DAppVersion=$ver", "/DSourceDir=$out")
     if ($Sign) { $args += @("/DSignTool", "/Ssigntool=$Sign") }
-    & $iscc @args "$root\installer\ClaudeWorks.iss"
+    & $iscc @args "$root\installer\ChatWorks.iss"
     if ($LASTEXITCODE) { throw "installer build failed" }
-    Get-Item "$root\installer\output\ClaudeWorks-Setup.exe" | ForEach-Object { Write-Host ("Installer: {0} ({1:N1} MB)" -f $_.FullName, ($_.Length / 1MB)) -ForegroundColor Green }
+    Get-Item "$root\installer\output\ChatWorks-Setup.exe" | ForEach-Object { Write-Host ("Installer: {0} ({1:N1} MB)" -f $_.FullName, ($_.Length / 1MB)) -ForegroundColor Green }
 }

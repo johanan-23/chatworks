@@ -1,11 +1,11 @@
-; ClaudeWorks - installer (Inno Setup 6)
-; Build: ISCC.exe /DAppVersion=1.0.0 /DSourceDir=<publish folder> ClaudeWorks.iss  (build.ps1 does this)
-; Silent: ClaudeWorks-Setup.exe /S   (or Inno's /VERYSILENT /SUPPRESSMSGBOXES)
+; ChatWorks - installer (Inno Setup 6)
+; Build: ISCC.exe /DAppVersion=1.6.0 /DSourceDir=<publish folder> ChatWorks.iss  (build.ps1 does this)
+; Silent: ChatWorks-Setup.exe /S   (or Inno's /VERYSILENT /SUPPRESSMSGBOXES)
 ;         add /CLOSESOLIDWORKS to close a running SOLIDWORKS instead of failing.
 ; Uninstall keeps nothing by default; pass /KEEPDATA to keep chats, settings and the saved key.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.6.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\src\ClaudeSW.AddIn\bin\Release\net48"
@@ -17,12 +17,12 @@
 
 [Setup]
 AppId={{1691D016-AFD8-4BBB-B1A0-54B0C1EAB367}
-AppName=ClaudeWorks
+AppName=ChatWorks
 AppVersion={#AppVersion}
-AppVerName=ClaudeWorks {#AppVersion}
-AppPublisher=ClaudeWorks (unofficial)
-DefaultDirName={autopf}\ClaudeWorks
-DefaultGroupName=ClaudeWorks
+AppVerName=ChatWorks {#AppVersion}
+AppPublisher=ChatWorks (unofficial)
+DefaultDirName={autopf}\ChatWorks
+DefaultGroupName=ChatWorks
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=admin
@@ -30,10 +30,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=output
-OutputBaseFilename=ClaudeWorks-Setup
+OutputBaseFilename=ChatWorks-Setup
 SetupIconFile=..\assets\icons\app.ico
 UninstallDisplayIcon={app}\icons\app.ico
-UninstallDisplayName=ClaudeWorks
+UninstallDisplayName=ChatWorks
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -41,7 +41,7 @@ SetupLogging=yes
 CloseApplications=no
 RestartApplications=no
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=ClaudeWorks
+VersionInfoProductName=ChatWorks
 ; Code signing (optional): ISCC /Ssigntool="signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a $f" ...
 #ifdef SignTool
 SignTool=signtool
@@ -49,13 +49,16 @@ SignedUninstaller=yes
 #endif
 
 [Tasks]
-Name: "mcpcode"; Description: "Connect Claude &Code (use these tools on your Claude plan, no API key)"; GroupDescription: "Use with Claude Code / Claude Desktop (MCP):"
-Name: "mcpdesktop"; Description: "Connect Claude &Desktop"; GroupDescription: "Use with Claude Code / Claude Desktop (MCP):"
+Name: "mcpcode"; Description: "Connect Claude &Code"; GroupDescription: "Optional MCP client setup"; Flags: unchecked
+Name: "mcpdesktop"; Description: "Connect Claude &Desktop"; GroupDescription: "Optional MCP client setup"; Flags: unchecked
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.xml,ClaudeSW.Mcp.exe*,Anthropic.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\icons\app.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
 Source: "redist\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView2
+
+[InstallDelete]
+Type: files; Name: "{app}\Anthropic.dll"
 
 [Registry]
 ; --- COM registration of the add-in class (what RegAsm /codebase would write), 64-bit view ---
@@ -72,18 +75,18 @@ Root: HKLM64; Subkey: "SOFTWARE\Classes\{#ProgId}"; ValueType: string; ValueName
 Root: HKLM64; Subkey: "SOFTWARE\Classes\{#ProgId}\CLSID"; ValueType: string; ValueName: ""; ValueData: "{#AddinGuid}"
 ; --- SOLIDWORKS add-in registration (shared by all installed SOLIDWORKS versions) ---
 Root: HKLM64; Subkey: "SOFTWARE\SolidWorks\AddIns\{#AddinGuid}"; ValueType: dword; ValueName: ""; ValueData: 1; Flags: uninsdeletekey
-Root: HKLM64; Subkey: "SOFTWARE\SolidWorks\AddIns\{#AddinGuid}"; ValueType: string; ValueName: "Title"; ValueData: "ClaudeWorks"
-Root: HKLM64; Subkey: "SOFTWARE\SolidWorks\AddIns\{#AddinGuid}"; ValueType: string; ValueName: "Description"; ValueData: "Chat with Claude in the Task Pane to inspect, build and edit parts, assemblies and drawings."
+Root: HKLM64; Subkey: "SOFTWARE\SolidWorks\AddIns\{#AddinGuid}"; ValueType: string; ValueName: "Title"; ValueData: "ChatWorks"
+Root: HKLM64; Subkey: "SOFTWARE\SolidWorks\AddIns\{#AddinGuid}"; ValueType: string; ValueName: "Description"; ValueData: "Chat with AI to inspect, build and edit SOLIDWORKS models."
 ; --- load at startup for the installing user ---
 Root: HKCU; Subkey: "Software\SolidWorks\AddInsStartup\{#AddinGuid}"; ValueType: dword; ValueName: ""; ValueData: 1; Flags: uninsdeletekey
 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing the Microsoft Edge WebView2 Runtime..."; Flags: waituntilterminated; Check: NeedsWebView2
-Filename: "{app}\ClaudeSW.Mcp.exe"; Parameters: "--register-claude-code"; StatusMsg: "Connecting Claude Code..."; Flags: runasoriginaluser runhidden waituntilterminated; Tasks: mcpcode
-Filename: "{app}\ClaudeSW.Mcp.exe"; Parameters: "--register-claude-desktop"; StatusMsg: "Connecting Claude Desktop..."; Flags: runasoriginaluser runhidden waituntilterminated; Tasks: mcpdesktop
+Filename: "{app}\ChatWorks.Mcp.exe"; Parameters: "--register-claude-code"; StatusMsg: "Connecting Claude Code..."; Flags: runasoriginaluser runhidden waituntilterminated; Tasks: mcpcode
+Filename: "{app}\ChatWorks.Mcp.exe"; Parameters: "--register-claude-desktop"; StatusMsg: "Connecting Claude Desktop..."; Flags: runasoriginaluser runhidden waituntilterminated; Tasks: mcpdesktop
 
 [UninstallRun]
-Filename: "{app}\ClaudeSW.Mcp.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterMcp"
+Filename: "{app}\ChatWorks.Mcp.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterMcp"
 
 [Code]
 const
@@ -171,7 +174,7 @@ begin
   end;
   while SolidWorksRunning() do
   begin
-    case MsgBox('SOLIDWORKS is running. Close it to ' + Action + ' ClaudeWorks.' #13#10#13#10 +
+    case MsgBox('SOLIDWORKS is running. Close it to ' + Action + ' ChatWorks.' #13#10#13#10 +
                 'Yes: close SOLIDWORKS now (you will be asked to save your work).' #13#10 +
                 'No: I closed it myself, check again.' #13#10 +
                 'Cancel: stop.', mbConfirmation, MB_YESNOCANCEL) of
@@ -204,12 +207,54 @@ begin
   end;
   if DotNetRelease() < 528040 then
   begin
-    SuppressibleMsgBox('ClaudeWorks needs .NET Framework 4.8 or later, which SOLIDWORKS 2022-2026 also require.' #13#10 +
+    SuppressibleMsgBox('ChatWorks needs .NET Framework 4.8 or later, which SOLIDWORKS 2022-2026 also require.' #13#10 +
       'Install it from https://dotnet.microsoft.com/download/dotnet-framework/net48 and run this setup again.', mbCriticalError, MB_OK, IDOK);
     Result := False;
     Exit;
   end;
   Result := EnsureSolidWorksClosed('install', WizardSilent());
+end;
+
+{ Open Claude sessions keep ChatWorks.Mcp.exe running. Windows refuses to delete a running file but allows
+  renaming it, so move each one aside and leave a fresh copy in place for setup to replace. The renamed
+  file keeps serving that session and is removed by the next upgrade or the uninstaller. }
+procedure ReleaseFilesInUse();
+var Rec: TFindRec; Names: TStringList; I, N: Integer; Dir, Path, Old: String;
+begin
+  Dir := ExpandConstant('{app}\');
+  Names := TStringList.Create;
+  try
+    if FindFirst(Dir + '*', Rec) then
+    try
+      repeat
+        if Rec.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then Names.Add(Rec.Name);
+      until not FindNext(Rec);
+    finally
+      FindClose(Rec);
+    end;
+    for I := 0 to Names.Count - 1 do
+      if CompareText(ExtractFileExt(Names[I]), '.old') = 0 then DeleteFile(Dir + Names[I]);
+    for I := 0 to Names.Count - 1 do
+    begin
+      Path := Dir + Names[I];
+      if (Pos('unins', Lowercase(Names[I])) <> 1) and
+         ((CompareText(ExtractFileExt(Path), '.exe') = 0) or (CompareText(ExtractFileExt(Path), '.dll') = 0)) then
+      begin
+        N := 0;
+        repeat
+          N := N + 1;
+          Old := Path + '.' + IntToStr(N) + '.old';
+        until not FileExists(Old);
+        if RenameFile(Path, Old) then
+        begin
+          if not FileCopy(Old, Path, True) then RenameFile(Old, Path)
+          else if not DeleteFile(Old) then D('In use, moved aside: ' + Names[I]);
+        end;
+      end;
+    end;
+  finally
+    Names.Free;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -218,7 +263,7 @@ begin
   if CurStep = ssInstall then
   begin
     Diag := TStringList.Create;
-    D('ClaudeWorks {#AppVersion} install ' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':'));
+    D('ChatWorks {#AppVersion} install ' + GetDateTimeString('yyyy-mm-dd hh:nn:ss', '-', ':'));
     D('Windows ' + GetWindowsVersionString + ', .NET Framework release ' + IntToStr(DotNetRelease()));
     D('WebView2 runtime before install: ' + WebView2Version());
     Found := '';
@@ -232,6 +277,7 @@ begin
           Found := Found + Names[I] + ' ';
         end;
     if Found = '' then D('No SOLIDWORKS installation detected (the add-in registers anyway and loads once SOLIDWORKS is installed).');
+    ReleaseFilesInUse();
     { remove any per-user developer registration, which would shadow this install }
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\CLSID\' + AddinGuid);
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\ClaudeForSolidWorks.AddIn');
@@ -257,7 +303,7 @@ begin
   begin
     RemoveData := not HasParam('/KEEPDATA');
     if RemoveData and not UninstallSilent() then
-      RemoveData := MsgBox('Also delete your Claude chats, settings and saved API key from this PC?', mbConfirmation, MB_YESNO) = IDYES;
+      RemoveData := MsgBox('Also delete your ChatWorks chats, settings and saved API key from this PC?', mbConfirmation, MB_YESNO) = IDYES;
     if RemoveData then
     begin
       DelTree(ExpandConstant('{userappdata}\ClaudeForSolidWorks'), True, True, True);
