@@ -2,7 +2,7 @@
 
 Semantic versioning. The version is set in `Directory.Build.props` and stamped into the add-in, MCP server and installer.
 
-## 1.6.0 - unreleased
+## 1.6.0 - 2026-12-25
 - What you select in SOLIDWORKS is attached to your message automatically; remove it with the x.
 - "Dark SOLIDWORKS" setting switches the SOLIDWORKS interface itself to its dark theme and back, with a dark background behind the model. Your files are not modified. The Task Pane title bar, which SOLIDWORKS leaves light grey, goes dark too, as do dialogs such as New Document, Modify and Options, and sketches and dimensions get lighter colors in parts and assemblies. Drawings keep yours.
 - The account picker in Settings is now a popup menu like the model picker.
