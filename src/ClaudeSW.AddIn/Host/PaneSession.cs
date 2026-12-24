@@ -24,10 +24,10 @@ namespace ClaudeSW.AddIn.Host
 
         public void Start()
         {
-            Log.Info($"ClaudeWorks {typeof(PaneSession).Assembly.GetName().Version} starting in SOLIDWORKS {_sw.RevisionNumber()}");
+            Log.Info($"ChatWorks {typeof(PaneSession).Assembly.GetName().Version} starting in SOLIDWORKS {_sw.RevisionNumber()}");
             var iconDir = Path.Combine(AssemblyResolver.Dir, "icons");
             var icons = new[] { 20, 32, 40, 64, 96, 128 }.Select(s => Path.Combine(iconDir, $"pane_{s}.png")).ToArray();
-            _view = _sw.CreateTaskpaneView3(icons.All(File.Exists) ? icons : null, "Claude") as TaskpaneView
+            _view = _sw.CreateTaskpaneView3(icons.All(File.Exists) ? icons : null, "ChatWorks") as TaskpaneView
                     ?? throw new InvalidOperationException("SOLIDWORKS refused to create the Task Pane view.");
 
             var dev = string.Equals(System.Environment.GetEnvironmentVariable("CLAUDESW_DEV"), "1", StringComparison.Ordinal);
@@ -36,7 +36,7 @@ namespace ClaudeSW.AddIn.Host
                 Log.Warn("DisplayWindowFromHandlex64 returned false");
             _host.FollowParent();
 
-            // First run (no settings yet) or dev mode: open the pane so the user lands on the sign-in screen.
+            // First run (no settings yet) or dev mode: open the pane so the user can connect an account and chat.
             if (dev || !File.Exists(AppPaths.Settings))
             {
                 try { _view.ShowView(); } catch (Exception e) { Log.Warn("ShowView failed: " + e.Message); }
@@ -52,7 +52,7 @@ namespace ClaudeSW.AddIn.Host
             _timer.Tick += (s, e) => { if (!_app.Busy && _host.Visible) _app.PushStatus(); };
             _timer.Start();
 
-            // Local MCP bridge endpoint (Claude Code / Claude Desktop via ClaudeSW.Mcp.exe).
+            // Local MCP bridge endpoint (Claude Code / Claude Desktop via ChatWorks.Mcp.exe).
             _tools = new ToolPipeServer(_app, _host);
             _tools.Start();
 
@@ -67,13 +67,14 @@ namespace ClaudeSW.AddIn.Host
         {
             _timer?.Stop();
             _timer?.Dispose();
+            _app?.Shutdown();
             _pipe?.Dispose();
             _tools?.Dispose();
             try { _host?.Dispose(); } catch { }
             try { _view?.DeleteView(); } catch { }
             if (_view != null) Marshal.ReleaseComObject(_view);
             _view = null;
-            Log.Info("ClaudeWorks unloaded");
+            Log.Info("ChatWorks unloaded");
         }
     }
 }

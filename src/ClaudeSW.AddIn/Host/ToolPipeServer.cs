@@ -17,7 +17,7 @@ namespace ClaudeSW.AddIn.Host
 {
     /// <summary>
     /// Serves the add-in's SOLIDWORKS tools to local MCP clients (Claude Code, Claude Desktop) through
-    /// ClaudeSW.Mcp.exe, which speaks MCP over stdio and forwards here. The pipe only accepts
+    /// ChatWorks.Mcp.exe, which speaks MCP over stdio and forwards here. The pipe only accepts
     /// connections from the current Windows user. One JSON request per line, one JSON reply per line:
     ///   {"op":"hello"} | {"op":"list"} | {"op":"call","name":"...","input":{...},"client":"Claude Code"}
     /// Each modifying call is its own SOLIDWORKS undo step.
@@ -51,12 +51,7 @@ namespace ClaudeSW.AddIn.Host
             File.WriteAllText(ToolCachePath, JsonSerializer.Serialize(new { tools = ListTools(), instructions = Instructions }));
         }
 
-        private const string Instructions =
-            "These tools drive the user's running SOLIDWORKS through the ClaudeWorks add-in. " +
-            "Units: millimetres and degrees. Start with get_solidworks_context to see the active document, feature tree and the user's selection (references S1, S2...). " +
-            "Use find_faces / find_edges to get references (F#, E#) instead of guessing coordinates, then pass them in `refs`. " +
-            "Typical part: new_document -> begin_sketch -> add_* -> end_sketch -> extrude -> capture_view to check. " +
-            "Each modifying call is one SOLIDWORKS undo step; undo_last_change reverts the latest one. Never save or overwrite files unless the user asked.";
+        private const string Instructions = SystemPrompt.Mcp;
 
         private List<object> ListTools()
         {
@@ -130,7 +125,7 @@ namespace ClaudeSW.AddIn.Host
                 if (op == "hello")
                     return JsonSerializer.Serialize(new { ok = true, version = _app.Version, enabled = _app.CurrentSettings.AllowExternalClients });
                 if (!_app.CurrentSettings.AllowExternalClients)
-                    return Error("External clients are turned off. In SOLIDWORKS open the Claude pane > Settings and turn on \"Allow Claude Code / Claude Desktop\".");
+                    return Error("External clients are turned off. In SOLIDWORKS open the ChatWorks pane > Settings and turn on \"Allow other apps\".");
                 if (op == "list")
                     return JsonSerializer.Serialize(new { ok = true, tools = ListTools(), instructions = Instructions });
                 if (op != "call") return Error("unknown op " + op);
@@ -138,7 +133,7 @@ namespace ClaudeSW.AddIn.Host
                 var name = r.GetProperty("name").GetString();
                 var client = r.TryGetProperty("client", out var cl) && cl.ValueKind == JsonValueKind.String ? cl.GetString() : "MCP client";
                 var input = r.TryGetProperty("input", out var inp) && inp.ValueKind == JsonValueKind.Object ? inp.Clone() : JsonDocument.Parse("{}").RootElement;
-                if (_app.Busy) return Error("The Claude pane in SOLIDWORKS is in the middle of its own reply. Wait for it to finish (or press Stop there), then retry.");
+                if (_app.Busy) return Error("The ChatWorks pane in SOLIDWORKS is in the middle of its own reply. Wait for it to finish (or press Stop there), then retry.");
 
                 if (!await _oneAtATime.WaitAsync(TimeSpan.FromMinutes(3)).ConfigureAwait(false))
                     return Error("Another tool call is still running in SOLIDWORKS.");
@@ -147,7 +142,7 @@ namespace ClaudeSW.AddIn.Host
                     ToolOutput output;
                     if (name == ContextTool)
                     {
-                        var text = await _host.RunOnUiThread(() => _app.Session.BuildContext(false, out _), SwToolExecutorTimeout).ConfigureAwait(false);
+                        var text = await _host.RunOnUiThread(() => _app.Session.BuildContext(true), SwToolExecutorTimeout).ConfigureAwait(false);
                         output = ToolOutput.Text(text, "Read SOLIDWORKS context");
                     }
                     else if (name == UndoTool)
@@ -167,7 +162,6 @@ namespace ClaudeSW.AddIn.Host
                             finally { if (spec.Modifies) await _app.Tools.EndTurnAsync().ConfigureAwait(false); }
                         }
                     }
-                    try { _app.ExternalActivity(client, name, output.Summary ?? name, output.IsError); } catch { }
                     return JsonSerializer.Serialize(new
                     {
                         ok = true,

@@ -14,6 +14,7 @@ namespace ClaudeSW.Core.Agent
 
         private SchemaBuilder Add(string name, JsonObject prop, bool required)
         {
+            if (string.IsNullOrWhiteSpace((string)prop["description"])) prop.Remove("description");
             _props[name] = prop;
             if (required) _required.Add(name);
             return this;

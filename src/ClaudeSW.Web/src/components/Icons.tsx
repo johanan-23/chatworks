@@ -8,10 +8,16 @@ const base = (size = 16) => ({
 
 export const Spark = ({ size = 16, ...p }: P) => (
   <svg {...base(size)} {...p} stroke="none" fill="currentColor">
-    <path d="M12 1.8l1.5 7.1 4.3-5.4-2.6 6.4 6.9-1.7-6 3.8 6 3.8-6.9-1.7 2.6 6.4-4.3-5.4L12 22.2l-1.5-7.1-4.3 5.4 2.6-6.4-6.9 1.7 6-3.8-6-3.8 6.9 1.7-2.6-6.4 4.3 5.4z" />
+    <rect width="24" height="24" rx="5" fill="#103566" />
+    <path fill="white" d="M12 3 20 7 12 11 4 7Z" />
+    <path fill="#55DDEA" d="M4 8.7 11.2 12.3V20.4L8 18.8 4 21Z" />
+    <path fill="#70ADFF" d="M12.8 12.3 20 8.7V16.8L12.8 20.4Z" />
   </svg>
 );
-export const Menu = (p: P) => <svg {...base(p.size)} {...p}><path d="M4 6h16M4 12h16M4 18h10" /></svg>;
+export const Sidebar = (p: P) => <svg {...base(p.size)} {...p}><rect x="3" y="4.5" width="18" height="15" rx="3" /><path d="M9 4.5v15" /></svg>;
+export const Compose = (p: P) => <svg {...base(p.size)} {...p}><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5" /><path d="M18.4 3.6a1.9 1.9 0 0 1 2.7 2.7L13 14.4 9.5 15.2l.8-3.5z" /></svg>;
+export const ArrowDown = (p: P) => <svg {...base(p.size)} {...p}><path d="M12 5v14M5 12l7 7 7-7" /></svg>;
+export const ArrowLeft = (p: P) => <svg {...base(p.size)} {...p}><path d="M19 12H5M12 5l-7 7 7 7" /></svg>;
 export const Plus = (p: P) => <svg {...base(p.size)} {...p}><path d="M12 5v14M5 12h14" /></svg>;
 export const Gear = (p: P) => (
   <svg {...base(p.size)} {...p}>
@@ -34,4 +40,3 @@ export const Trash = (p: P) => <svg {...base(p.size)} {...p}><path d="M3 6h18M8 
 export const Alert = (p: P) => <svg {...base(p.size)} {...p}><path d="M12 9v4M12 17h.01" /><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /></svg>;
 export const Cursor = (p: P) => <svg {...base(p.size)} {...p}><path d="M4 3l7 17 2.5-7.5L21 10z" /></svg>;
 export const Doc = (p: P) => <svg {...base(p.size)} {...p}><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6" /></svg>;
-export const Key = (p: P) => <svg {...base(p.size)} {...p}><circle cx="7.5" cy="15.5" r="4.5" /><path d="M10.7 12.3L21 2M16 7l3 3M18 5l2 2" /></svg>;

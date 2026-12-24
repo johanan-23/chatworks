@@ -14,8 +14,30 @@ namespace ClaudeSW.AddIn.Tools
     /// <summary>Feature tree, parameters, properties, material, mass properties, configurations.</summary>
     internal static class ModelTools
     {
+        private static string Unit(Dimension dim)
+        {
+            switch ((swDimensionParamType_e)dim.GetType())
+            {
+                case swDimensionParamType_e.swDimensionParamTypeInteger: return "count";
+                case swDimensionParamType_e.swDimensionParamTypeDoubleAngular: return "deg";
+                case swDimensionParamType_e.swDimensionParamTypeDoubleLinear: return "mm";
+                default: return "raw";
+            }
+        }
+
+        private static double ReadValue(Dimension dim, string unit) =>
+            Math.Round(dim.SystemValue * (unit == "deg" ? 180 / Math.PI : unit == "mm" ? 1000 : 1), 6);
+
+        private static string[] Names(object links) =>
+            (links as object[] ?? Array.Empty<object>()).OfType<Feature>().Select(f => f.Name).Distinct().ToArray();
+
         public static IEnumerable<ToolSpec> Create(SwSession s)
         {
+            yield return Tool("design_guide", "Optional short CAD example for a tricky design decision.",
+                S().Str("topic", "", true, DesignGuide.Topics),
+                (a, c) => ToolOutput.Text(DesignGuide.Read(a.RequireStr("topic")), "Design guide"),
+                describe: a => "Design guide: " + a.Str("topic"));
+
             yield return Tool("list_features", "List the feature tree (name, type, suppressed). Housekeeping folders are hidden unless include_folders.",
                 S().Bool("include_folders", "").Bool("include_sketches_under_features", "Also list absorbed sketches."),
                 (a, c) =>
@@ -36,6 +58,14 @@ namespace ClaudeSW.AddIn.Tools
                     }
                     return ToolOutput.Obj(list, $"Listed {list.Count} features");
                 }, describe: a => "List features");
+
+            yield return Tool("feature_dependencies", "Direct parents and children. Follow affected children before changing a shared driver.",
+                S().Str("name", "Feature or sketch.", true), (a, c) =>
+                {
+                    var f = SwSession.FindFeature(s.RequireDoc(DocTypes.Part, DocTypes.Assembly), a.RequireStr("name"));
+                    return ToolOutput.Obj(new { name = f.Name, parents = Names(f.GetParents()), children = Names(f.GetChildren()) },
+                        "Dependencies of " + f.Name);
+                }, describe: a => "Check dependencies of " + a.Str("name"));
 
             yield return Tool("delete_feature", "Delete a feature or sketch by name (and its absorbed sketch).",
                 S().Str("name", "", true),
@@ -71,40 +101,52 @@ namespace ClaudeSW.AddIn.Tools
                     return ToolOutput.Text($"Renamed to '{f.Name}'.", $"Renamed {a.Str("name")} → {f.Name}");
                 }, modifies: true, describe: a => $"Rename {a.Str("name")}");
 
-            yield return Tool("list_dimensions", "List feature/sketch dimensions, e.g. D1@Sketch1 = 50 (mm or deg). Optionally only for one feature.",
+            yield return Tool("list_dimensions", "List dimensions and units. Target a feature or absorbed sketch to minimize output.",
                 S().Str("feature", "Limit to this feature."),
                 (a, c) =>
                 {
                     var doc = s.RequireDoc(DocTypes.Part, DocTypes.Assembly);
                     var only = a.Str("feature");
                     var outList = new List<object>();
-                    foreach (var f in SwSession.Features(doc))
+                    var targets = only == null ? SwSession.Features(doc) : new[] { SwSession.FindFeature(doc, only) };
+                    foreach (var f in targets)
                     {
-                        if (only != null && !string.Equals(f.Name, only, StringComparison.OrdinalIgnoreCase)) continue;
                         var dd = f.GetFirstDisplayDimension() as DisplayDimension;
                         while (dd != null)
                         {
                             var dim = dd.GetDimension2(0);
-                            var ang = dd.GetType() == (int)swDimensionType_e.swAngularDimension || dim.GetType() == (int)swDimensionParamType_e.swDimensionParamTypeDoubleAngular;
-                            outList.Add(new { name = dim.FullName, value = Math.Round(ang ? dim.SystemValue * 180 / Math.PI : dim.SystemValue * 1000, 6), unit = ang ? "deg" : "mm" });
+                            var unit = Unit(dim);
+                            outList.Add(new { name = dim.FullName, value = ReadValue(dim, unit), unit,
+                                driven = dim.DrivenState == (int)swDimensionDrivenState_e.swDimensionDriven });
                             dd = f.GetNextDisplayDimension(dd) as DisplayDimension;
                         }
                     }
                     return ToolOutput.Obj(outList, $"Listed {outList.Count} dimensions");
                 }, describe: a => "List dimensions");
 
-            yield return Tool("set_dimension", "Change a dimension by full name (e.g. D1@Sketch1 or D1@Boss-Extrude1) and rebuild. mm, or degrees if angular.",
+            yield return Tool("set_dimension", "Edit a driving dimension in the active configuration and rebuild. Units from list_dimensions (mm, deg, count).",
                 S().Str("name", "", true).Num("value", "", true).Bool("angular", ""),
                 (a, c) =>
                 {
                     var doc = s.RequireDoc(DocTypes.Part, DocTypes.Assembly);
                     var dim = doc.Parameter(a.RequireStr("name")) as Dimension ?? throw new ToolException($"Dimension '{a.Str("name")}' not found. Use list_dimensions.");
-                    dim.SystemValue = a.Bool("angular") ? a.Deg("value") : a.Mm("value");
+                    var unit = Unit(dim);
+                    if (unit == "raw" || (a.Bool("angular") && unit != "deg")) throw new ToolException("Check dimension units with list_dimensions.");
+                    if (dim.ReadOnly || dim.DrivenState == (int)swDimensionDrivenState_e.swDimensionDriven)
+                        throw new ToolException("Read-only or driven dimension. Inspect its parent and list_equations.");
+                    var target = unit == "count" ? a.Int("value") : unit == "deg" ? a.Deg("value") : a.Mm("value");
+                    var status = (swSetValueReturnStatus_e)dim.SetSystemValue3(target,
+                        (int)swSetValueInConfiguration_e.swSetValue_InThisConfiguration, null);
+                    if (status != swSetValueReturnStatus_e.swSetValue_Successful)
+                        throw new ToolException("Dimension edit failed: " + status);
                     var ok = doc.EditRebuild3();
                     var errs = s.RebuildErrors(doc);
-                    return ToolOutput.Obj(new { name = a.Str("name"), value = a.Num("value"), rebuilt = ok, rebuild_errors = errs.Count == 0 ? null : errs },
-                        $"Set {a.Str("name")} = {F(a.Num("value"))}{(a.Bool("angular") ? "°" : " mm")}");
-                }, modifies: true, describe: a => $"{a.Str("name")} = {F(a.Num("value"))}");
+                    var actual = ReadValue(dim, unit);
+                    var matched = Math.Abs(actual - a.Num("value")) <= 1e-6;
+                    return ToolOutput.Obj(new { name = a.Str("name"), value = actual, unit, matched, rebuilt = ok,
+                        rebuild_errors = errs.Count == 0 ? null : errs }, $"{a.Str("name")} = {F(actual)} {unit}" +
+                        (matched && ok && errs.Count == 0 ? "" : " (check rebuild and driver)"));
+                }, modifies: true, describe: a => $"Edit {a.Str("name")}");
 
             yield return Tool("add_equation", "Add a global variable or equation, e.g. \"Width\" = 50 or \"D1@Sketch1\" = \"Width\" * 2.",
                 S().Str("equation", "", true),

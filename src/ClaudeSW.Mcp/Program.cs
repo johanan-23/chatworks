@@ -13,20 +13,21 @@ using Microsoft.Win32;
 namespace ClaudeSW.Mcp
 {
     /// <summary>
-    /// MCP server (stdio, JSON-RPC 2.0, one message per line) exposing the ClaudeWorks
-    /// add-in's tools to Claude Code / Claude Desktop, so they can drive SOLIDWORKS on the user's own
-    /// Claude plan without an API key. stdout carries protocol only; diagnostics go to stderr.
+    /// MCP server (stdio, JSON-RPC 2.0, one message per line) exposing the ChatWorks
+    /// add-in's tools to local MCP clients. stdout carries protocol only; diagnostics go to stderr.
     ///
-    ///   ClaudeSW.Mcp.exe                         run as an MCP server (what clients launch)
-    ///   ClaudeSW.Mcp.exe --register-claude-code  add it to Claude Code (user scope)
-    ///   ClaudeSW.Mcp.exe --register-claude-desktop  add it to Claude Desktop's config
-    ///   ClaudeSW.Mcp.exe --unregister            remove both registrations
-    ///   ClaudeSW.Mcp.exe --check                 test the connection to SOLIDWORKS
+    ///   ChatWorks.Mcp.exe                         run as an MCP server (what clients launch)
+    ///   ChatWorks.Mcp.exe --register-claude-code  add it to Claude Code (user scope)
+    ///   ChatWorks.Mcp.exe --register-claude-desktop  add it to Claude Desktop's config
+    ///   ChatWorks.Mcp.exe --unregister            remove both registrations
+    ///   ChatWorks.Mcp.exe --check                 test the connection to SOLIDWORKS
     /// </summary>
     internal static class Program
     {
         public const string ServerName = "solidworks-addin";
-        private const string PipeName = "ClaudeForSolidWorks.Tools";
+        /// <summary>Set by the add-in's own chat, so calls reach that window and turn instead of the shared pipe.</summary>
+        private static readonly string ChatPipe = Environment.GetEnvironmentVariable("CHATWORKS_PIPE");
+        public static readonly string PipeName = string.IsNullOrEmpty(ChatPipe) ? "ClaudeForSolidWorks.Tools" : ChatPipe;
         private const string LaunchTool = "launch_solidworks";
         private static string _client = "MCP client";
         private static PipeLink _link = new PipeLink();
@@ -42,7 +43,7 @@ namespace ClaudeSW.Mcp
                     case "--unregister": Registration.ClaudeCode(false); Registration.ClaudeDesktop(false); return 0;
                     case "--check": return Check();
                     case "--help": case "-h": case "/?":
-                        Console.WriteLine("ClaudeSW.Mcp.exe [--register-claude-code | --register-claude-desktop | --unregister | --check]");
+                        Console.WriteLine("ChatWorks.Mcp.exe [--register-claude-code | --register-claude-desktop | --unregister | --check]");
                         return 0;
                 }
             }
@@ -53,7 +54,7 @@ namespace ClaudeSW.Mcp
         private static int Check()
         {
             var hello = _link.Request(new JsonObject { ["op"] = "hello" }, connectMs: 2000);
-            if (hello == null) { Console.WriteLine("SOLIDWORKS with the Claude add-in is not running (or the pipe is unavailable)."); return 1; }
+            if (hello == null) { Console.WriteLine("SOLIDWORKS with the ChatWorks add-in is not running (or the pipe is unavailable)."); return 1; }
             Console.WriteLine("Connected: " + hello.ToJsonString());
             var list = _link.Request(new JsonObject { ["op"] = "list" }, connectMs: 2000);
             Console.WriteLine("Tools: " + (list?["tools"] as JsonArray)?.Count);
@@ -115,7 +116,7 @@ namespace ClaudeSW.Mcp
                     {
                         ["protocolVersion"] = supported.Contains(requested) ? requested : "2025-06-18",
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
-                        ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["title"] = "ClaudeWorks", ["version"] = typeof(Program).Assembly.GetName().Version.ToString(3) },
+                        ["serverInfo"] = new JsonObject { ["name"] = ServerName, ["title"] = "ChatWorks", ["version"] = typeof(Program).Assembly.GetName().Version.ToString(3) },
                         ["instructions"] = instructions,
                     };
                 case "notifications/initialized":
@@ -126,7 +127,7 @@ namespace ClaudeSW.Mcp
                 case "tools/list":
                     return new JsonObject { ["tools"] = FetchTools(out _) };
                 case "tools/call":
-                    return CallTool((string)p?["name"], p?["arguments"] as JsonObject ?? new JsonObject());
+                    return CallTool((string)p?["name"], p?["arguments"] as JsonObject ?? new JsonObject(), (string)p?["_meta"]?["claudecode/toolUseId"]);
                 case "resources/list": return new JsonObject { ["resources"] = new JsonArray() };
                 case "prompts/list": return new JsonObject { ["prompts"] = new JsonArray() };
                 default:
@@ -146,7 +147,7 @@ namespace ClaudeSW.Mcp
                 catch { source = null; }
             }
             instructions = (string)source?["instructions"] ??
-                "Tools for the user's SOLIDWORKS via the ClaudeWorks add-in. If SOLIDWORKS isn't running, call launch_solidworks first.";
+                "Tools for the user's SOLIDWORKS via the ChatWorks add-in. If SOLIDWORKS isn't running, call launch_solidworks first.";
             var result = new JsonArray();
             foreach (var t in (source?["tools"] as JsonArray) ?? new JsonArray())
             {
@@ -165,10 +166,11 @@ namespace ClaudeSW.Mcp
                     },
                 });
             }
+            if (!string.IsNullOrEmpty(ChatPipe)) return result; // SOLIDWORKS is running: it started this chat
             result.Add(new JsonObject
             {
                 ["name"] = LaunchTool,
-                ["description"] = "Start SOLIDWORKS (if it isn't running) and wait until the Claude add-in is ready. Use when other tools report that SOLIDWORKS isn't running.",
+                ["description"] = "Start SOLIDWORKS (if it isn't running) and wait until the ChatWorks add-in is ready. Use when other tools report that SOLIDWORKS isn't running.",
                 ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
                 ["annotations"] = new JsonObject { ["readOnlyHint"] = false, ["destructiveHint"] = false, ["openWorldHint"] = false },
             });
@@ -181,12 +183,12 @@ namespace ClaudeSW.Mcp
             ["isError"] = isError,
         };
 
-        private static JsonObject CallTool(string name, JsonObject arguments)
+        private static JsonObject CallTool(string name, JsonObject arguments, string toolUseId)
         {
             if (name == LaunchTool) return Launch();
-            var reply = _link.Request(new JsonObject { ["op"] = "call", ["name"] = name, ["input"] = arguments.DeepClone(), ["client"] = _client }, connectMs: 3000);
+            var reply = _link.Request(new JsonObject { ["op"] = "call", ["name"] = name, ["input"] = arguments.DeepClone(), ["client"] = _client, ["tool_use_id"] = toolUseId }, connectMs: 3000);
             if (reply == null)
-                return ToolResult("SOLIDWORKS isn't running, or the ClaudeWorks add-in isn't loaded. Call launch_solidworks, or ask the user to start SOLIDWORKS.", true);
+                return ToolResult("SOLIDWORKS isn't running, or the ChatWorks add-in isn't loaded. Call launch_solidworks, or ask the user to start SOLIDWORKS.", true);
             if (reply["ok"]?.GetValue<bool>() != true)
                 return ToolResult((string)reply["error"] ?? "The add-in reported an error.", true);
             var content = new JsonArray();
@@ -204,7 +206,7 @@ namespace ClaudeSW.Mcp
         private static JsonObject Launch()
         {
             if (_link.Request(new JsonObject { ["op"] = "hello" }, connectMs: 1000) != null)
-                return ToolResult("SOLIDWORKS is running and the Claude add-in is ready.", false);
+                return ToolResult("SOLIDWORKS is running and the ChatWorks add-in is ready.", false);
             if (Process.GetProcessesByName("SLDWORKS").Length == 0)
             {
                 var exe = FindSolidWorks();
@@ -216,9 +218,9 @@ namespace ClaudeSW.Mcp
             {
                 Thread.Sleep(3000);
                 if (_link.Request(new JsonObject { ["op"] = "hello" }, connectMs: 1000) != null)
-                    return ToolResult("SOLIDWORKS started and the Claude add-in is ready.", false);
+                    return ToolResult("SOLIDWORKS started and the ChatWorks add-in is ready.", false);
             }
-            return ToolResult("SOLIDWORKS is starting but the Claude add-in did not answer yet. Check that it is enabled in Tools > Add-ins, then retry.", true);
+            return ToolResult("SOLIDWORKS is starting but the ChatWorks add-in did not answer yet. Check that it is enabled in Tools > Add-ins, then retry.", true);
         }
 
         private static string FindSolidWorks()
@@ -259,7 +261,7 @@ namespace ClaudeSW.Mcp
                         if (_pipe == null || !_pipe.IsConnected)
                         {
                             Close();
-                            var p = new NamedPipeClientStream(".", "ClaudeForSolidWorks.Tools", PipeDirection.InOut);
+                            var p = new NamedPipeClientStream(".", Program.PipeName, PipeDirection.InOut);
                             p.Connect(connectMs);
                             _pipe = p;
                             _reader = new StreamReader(p, new UTF8Encoding(false));

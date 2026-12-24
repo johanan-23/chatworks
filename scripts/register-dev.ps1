@@ -55,8 +55,8 @@ Set-ItemProperty "$classes\$progId\CLSID" "(default)" $guid
 $addin = "$root\SolidWorks\AddIns\$guid"
 New-Item -Force $addin | Out-Null
 Set-ItemProperty $addin "(default)" 1 -Type DWord
-Set-ItemProperty $addin "Title" "ClaudeWorks"
-Set-ItemProperty $addin "Description" "Chat with Claude in the Task Pane to inspect, build and edit parts, assemblies and drawings."
+Set-ItemProperty $addin "Title" "ChatWorks"
+Set-ItemProperty $addin "Description" "Chat with AI to inspect, build and edit SOLIDWORKS models."
 New-Item -Force "HKCU:\Software\SolidWorks\AddInsStartup\$guid" | Out-Null
 Set-ItemProperty "HKCU:\Software\SolidWorks\AddInsStartup\$guid" "(default)" 1 -Type DWord
 Write-Host "Registered $dll ($Scope scope)"

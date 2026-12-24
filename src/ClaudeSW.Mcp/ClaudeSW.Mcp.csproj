@@ -5,13 +5,13 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net48</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
-    <AssemblyName>ClaudeSW.Mcp</AssemblyName>
+    <AssemblyName>ChatWorks.Mcp</AssemblyName>
     <RootNamespace>ClaudeSW.Mcp</RootNamespace>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <ApplicationIcon>..\..\assets\icons\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Same version as the Anthropic SDK pulls in, so the shared DLLs in the install folder match. -->
-    <PackageReference Include="System.Text.Json" Version="10.0.6" />
+    <!-- Same version as the core project, so the shared DLLs in the install folder match. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>

@@ -20,5 +20,5 @@ jobs:
           files: |
             claudeworks-skills.zip
             SHA256SUMS.txt
-# The installer (ClaudeWorks-Setup.exe) needs SOLIDWORKS interop DLLs to build, so it is built locally with
+# The installer (ChatWorks-Setup.exe) needs SOLIDWORKS interop DLLs to build, so it is built locally with
 # .\build.ps1 and attached to the release by hand together with its SHA-256 (see README, "Releasing").

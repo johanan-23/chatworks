@@ -8,7 +8,7 @@ namespace ClaudeSW.Core.Model
 {
     /// <summary>
     /// Provider-neutral content block. This is what we persist and what the UI renders; the
-    /// Anthropic client converts it to/from SDK types. Field names mirror the Messages API.
+    /// OpenAI client converts it to Responses API items.
     /// </summary>
     public sealed class Block
     {
@@ -110,6 +110,7 @@ namespace ClaudeSW.Core.Model
 
     public sealed class Conversation
     {
+        [JsonPropertyName("provider")] public string Provider { get; set; }
         [JsonPropertyName("id")] public string Id { get; set; } = Guid.NewGuid().ToString("N");
         [JsonPropertyName("title")] public string Title { get; set; } = "New chat";
         [JsonPropertyName("created")] public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
@@ -120,6 +121,9 @@ namespace ClaudeSW.Core.Model
         [JsonPropertyName("usage")] public Usage TotalUsage { get; set; } = new Usage();
         /// <summary>Usage of the most recent API request (context size indicator).</summary>
         [JsonPropertyName("last_usage")] public Usage LastUsage { get; set; }
+        /// <summary>Claude Code session that already holds the first <see cref="ClaudeSessionMessages"/> messages.</summary>
+        [JsonPropertyName("claude_session")] public string ClaudeSession { get; set; }
+        [JsonPropertyName("claude_session_messages")] public int ClaudeSessionMessages { get; set; }
     }
 
     public sealed class ConversationSummary

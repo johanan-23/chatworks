@@ -16,7 +16,7 @@ namespace ClaudeSW.Core.Tests
             {
                 Model = "claude-opus-5-5",
                 SystemPrompt = "sys",
-                ExtendedThinking = true,
+                Effort = "xhigh",
                 MaxTokens = 1234,
                 Tools = new List<ToolSpec> { new ToolSpec { Name = "extrude", Description = "d", InputSchemaJson = new SchemaBuilder().Num("depth", "mm", true).Build(), Run = (a, c) => null } },
                 Messages = new List<ChatMessage>
@@ -27,7 +27,7 @@ namespace ClaudeSW.Core.Tests
             };
             var back = RemoteModelHost.DeserializeRequest(RemoteModelHost.SerializeRequest(req));
             Assert.Equal("claude-opus-5-5", back.Model);
-            Assert.True(back.ExtendedThinking);
+            Assert.Equal("xhigh", back.Effort);
             Assert.Equal(1234, back.MaxTokens);
             Assert.Equal(req.Tools[0].InputSchemaJson, back.Tools[0].InputSchemaJson);
             Assert.Null(back.Tools[0].Run); // delegates never cross

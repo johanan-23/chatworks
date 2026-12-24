@@ -5,7 +5,9 @@
     <AssemblyName>ClaudeSW.Core</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Anthropic" Version="13.13.0" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <EmbeddedResource Include="../../skills/solidworks-design-intent/SKILL.md" LogicalName="DesignIntent.md" />
+    <Reference Include="System.Net.Http" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
   <ItemGroup>

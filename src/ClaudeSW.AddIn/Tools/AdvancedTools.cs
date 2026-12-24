@@ -43,7 +43,7 @@ namespace ClaudeSW.AddIn.Tools
                     return ToolOutput.Obj(new { result = Describe(result) }, $"Called {a.Str("target")}.{member}");
                 },
                 modifies: true, destructive: true, advanced: true,
-                confirm: a => $"Allow Claude to call the SOLIDWORKS API directly?\n{a.Str("target")}.{a.Str("member")}({string.Join(", ", a.Strs("args"))})",
+                confirm: a => $"Allow ChatWorks to call the SOLIDWORKS API directly?\n{a.Str("target")}.{a.Str("member")}({string.Join(", ", a.Strs("args"))})",
                 describe: a => $"API {a.Str("target")}.{a.Str("member")}");
         }
 

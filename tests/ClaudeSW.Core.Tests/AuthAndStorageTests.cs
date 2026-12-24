@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using ClaudeSW.Core.Agent;
 using ClaudeSW.Core.Auth;
 using ClaudeSW.Core.Model;
 using ClaudeSW.Core.Storage;
@@ -22,7 +23,7 @@ namespace ClaudeSW.Core.Tests
 
     public class AuthTests
     {
-        private const string GoodKey = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ-1234";
+        private const string GoodKey = "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ-1234";
 
         [Fact]
         public async Task SignInStoresValidatedKey()
@@ -56,7 +57,7 @@ namespace ClaudeSW.Core.Tests
             var v = new FakeValidator { Accept = GoodKey };
             var p = new ApiKeyAuthProvider(new MemorySecretStore(), v);
             Assert.False((await p.SignInAsync("short", CancellationToken.None)).Ok);
-            Assert.False((await p.SignInAsync("sk-ant-has spaces in it 12345", CancellationToken.None)).Ok);
+            Assert.False((await p.SignInAsync("sk-has spaces in it 12345", CancellationToken.None)).Ok);
             Assert.Equal(0, v.Calls);
         }
 
@@ -76,7 +77,7 @@ namespace ClaudeSW.Core.Tests
         public void HintNeverRevealsKey()
         {
             var hint = ApiKeyAuthProvider.Mask(GoodKey);
-            Assert.Equal("sk-ant-…1234", hint);
+            Assert.Equal("sk-…1234", hint);
             Assert.DoesNotContain("ABCDEF", hint);
             Assert.DoesNotContain("ABCD", new AuthCredentials { ApiKey = GoodKey }.ToString());
         }
@@ -90,7 +91,7 @@ namespace ClaudeSW.Core.Tests
                 var s = new DpapiSecretStore(dir);
                 s.Save("k", GoodKey);
                 var raw = File.ReadAllBytes(Path.Combine(dir, "k.bin"));
-                Assert.DoesNotContain("sk-ant", System.Text.Encoding.UTF8.GetString(raw));
+                Assert.DoesNotContain("sk", System.Text.Encoding.UTF8.GetString(raw));
                 Assert.Equal(GoodKey, s.Load("k"));
                 s.Delete("k");
                 Assert.Null(s.Load("k"));
@@ -100,7 +101,7 @@ namespace ClaudeSW.Core.Tests
 
         [Fact]
         public void LogRedactsKeys() =>
-            Assert.Equal("key=sk-ant-*** ok", Log.Redact("key=" + GoodKey + " ok"));
+            Assert.Equal("key=sk-*** ok", Log.Redact("key=" + GoodKey + " ok"));
     }
 
     public class StorageTests : IDisposable
@@ -141,17 +142,38 @@ namespace ClaudeSW.Core.Tests
             Assert.Throws<ArgumentException>(() => new ConversationStore(_dir).Load("..\\evil"));
 
         [Fact]
+        public void EffortFitsTheModel()
+        {
+            var m = new ModelInfoLite { Efforts = new[] { "low", "medium", "high", "max" } };
+            Assert.Equal("high", EffortLevels.For(m, "xhigh"));
+            Assert.Equal("max", EffortLevels.For(m, "max"));
+            Assert.Equal("medium", EffortLevels.For(new ModelInfoLite { Efforts = new[] { "medium" } }, "low"));
+            Assert.Null(EffortLevels.For(m, null));
+            Assert.Null(EffortLevels.For(new ModelInfoLite(), "high"));
+
+            const string head = "{\"type\":\"control_response\",\"response\":{\"response\":{\"models\":[";
+            var listed = ClaudeCodeCli.ParseModels(head + "{\"value\":\"opus\",\"supportedEffortLevels\":[\"low\",\"max\",\"--evil\"]},{\"value\":\"haiku\"}]}}}");
+            Assert.Equal(new[] { "low", "max" }, listed[0].Efforts);
+            Assert.Null(listed[1].Efforts);
+            Assert.Equal(EffortLevels.Common, ClaudeCodeCli.ParseModels(head + "{\"value\":\"opus\"}]}}}")[0].Efforts);
+        }
+
+        [Fact]
         public void SettingsRoundTripAndDefaults()
         {
             var path = Path.Combine(_dir, "settings.json");
             var ss = new SettingsStore(path);
-            Assert.Equal("claude-opus-5-5", ss.Load().Model);
-            ss.Save(new Settings { Model = "claude-sonnet-5-5", ExtendedThinking = true });
+            Assert.Equal("gpt-5-mini", ss.Load().Model);
+            ss.Save(new Settings { Model = "gpt-4.1", Effort = "max" });
             var s = ss.Load();
-            Assert.Equal("claude-sonnet-5-5", s.Model);
-            Assert.True(s.ExtendedThinking);
+            Assert.Equal("gpt-4.1", s.Model);
+            Assert.Equal("max", s.Effort);
+            File.WriteAllText(path, "{\"extended_thinking\":true}");
+            Assert.Equal("high", ss.Load().Effort);
+            File.WriteAllText(path, "{\"extended_thinking\":false,\"effort\":\"--evil\"}");
+            Assert.Null(ss.Load().Effort);
             File.WriteAllText(path, "{ not json");
-            Assert.Equal("claude-opus-5-5", ss.Load().Model);
+            Assert.Equal("gpt-5-mini", ss.Load().Model);
         }
     }
 }

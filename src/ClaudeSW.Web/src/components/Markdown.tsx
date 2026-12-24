@@ -26,11 +26,11 @@ function CodeBlock({ children, className }: { children: ReactNode; className?: s
   const [copied, setCopied] = useState(false);
   const lang = /language-(\w+)/.exec(className ?? "")?.[1];
   return (
-    <div className="group relative rounded-md bg-sunk">
-      <div className="flex items-center justify-between px-2.5 pt-1.5 text-xs text-faint">
+    <div className="overflow-hidden rounded-xl border border-line bg-sunk">
+      <div className="flex items-center justify-between py-1 pl-3 pr-1.5 text-xs text-muted">
         <span>{lang ?? "code"}</span>
         <button
-          className="inline-flex items-center gap-1 rounded px-1 py-0.5 hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-ink/[0.07] hover:text-ink"
           onClick={() => { copyText(textOf(children).replace(/\n$/, "")); setCopied(true); setTimeout(() => setCopied(false), 1400); }}
           aria-label="Copy code"
         >
@@ -38,7 +38,7 @@ function CodeBlock({ children, className }: { children: ReactNode; className?: s
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="overflow-x-auto px-2.5 pb-2 pt-1 font-mono text-[12px] leading-[18px]">
+      <pre className="overflow-x-auto px-3 pb-3 pt-1 font-mono text-[12px] leading-[18px]">
         <code className={className}>{children}</code>
       </pre>
     </div>

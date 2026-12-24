@@ -51,7 +51,7 @@ namespace ClaudeSW.AddIn.Tools
         {
             var directions = new[] { "one_side", "reverse", "both", "mid_plane", "through_all", "through_all_both", "up_to_next" };
 
-            yield return Tool("extrude", "Extrude the last (or named) sketch as a boss, or as a cut (cut=true). depth in mm. 'both' uses depth and depth2; 'mid_plane' is symmetric; 'through_all' ignores depth (holes).",
+            yield return Tool("extrude", "Extrude the last (or named) sketch as a boss, or as a cut (cut=true). depth in mm. 'both' uses depth and depth2; 'mid_plane' is symmetric; 'through_all' cuts one way, 'through_all_both' both ways from an internal plane.",
                 S().Num("depth", "Depth in mm.", false, 0).Bool("cut", "Cut instead of boss.").Str("sketch_name", "Sketch to use (default: the last one).")
                    .Str("direction", "End condition.", false, directions).Num("depth2", "Second-direction depth for 'both'.", false, 0)
                    .Num("draft_deg", "Draft angle.").Bool("merge", "Merge with existing bodies (default true)."),
@@ -68,14 +68,15 @@ namespace ClaudeSW.AddIn.Tools
                     var t2 = dir == "through_all_both" ? (int)swEndConditions_e.swEndCondThroughAll : (int)swEndConditions_e.swEndCondBlind;
                     var d1 = a.Mm("depth", 10);
                     var d2 = dir == "both" ? a.Mm("depth2", a.Num("depth", 10)) : 0;
-                    var flip = dir == "reverse";
+                    var reverse = dir == "reverse";
                     var draft = Math.Abs(a.Num("draft_deg")) > 1e-9;
                     var ang = a.Deg("draft_deg");
                     var fm = (FeatureManager)doc.FeatureManager;
+                    // Sd selects single-ended extrusion. Flip inverts the cut side. Dir reverses the axis.
                     Feature feat = a.Bool("cut")
-                        ? fm.FeatureCut4(true, flip, both, t1, t2, d1, d2, draft, draft && both, false, false, ang, ang, false, false, false, false,
+                        ? fm.FeatureCut4(!both, false, reverse, t1, t2, d1, d2, draft, draft && both, false, false, ang, ang, false, false, false, false,
                             false, true, true, true, true, false, (int)swStartConditions_e.swStartSketchPlane, 0, false, false)
-                        : fm.FeatureExtrusion3(true, flip, both, t1, t2, d1, d2, draft, draft && both, false, false, ang, ang, false, false, false, false,
+                        : fm.FeatureExtrusion3(!both, false, reverse, t1, t2, d1, d2, draft, draft && both, false, false, ang, ang, false, false, false, false,
                             a.Bool("merge", true), true, true, (int)swStartConditions_e.swStartSketchPlane, 0, false);
                     Used(s, sketch);
                     var how = t1 == (int)swEndConditions_e.swEndCondThroughAll ? "through all" : dir == "mid_plane" ? $"{F(a.Num("depth", 10))} mm (mid-plane)" : $"{F(a.Num("depth", 10))} mm";

@@ -2,18 +2,18 @@
 
 ## Users
 
-1. Close SOLIDWORKS and run `ClaudeWorks-Setup.exe` (asks for admin rights once).
+1. Close SOLIDWORKS and run `ChatWorks-Setup.exe` (asks for admin rights once).
    It checks .NET Framework 4.8, installs the WebView2 runtime if missing, registers the add-in for
    all installed SOLIDWORKS versions and turns on "load at startup" for you.
-2. Start SOLIDWORKS. The Claude tab opens in the Task Pane on first run.
-3. Paste an API key from console.anthropic.com (the account needs API credits).
+2. Start SOLIDWORKS. Open ChatWorks in the Task Pane.
+3. Connect an account or paste an API key, then start chatting.
 
-Silent install: `ClaudeWorks-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/CLOSESOLIDWORKS]`.
+Silent install: `ChatWorks-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES [/CLOSESOLIDWORKS]`.
 Known gap: `/S` is accepted but currently falls back to the normal wizard (setup can't re-launch itself
 silently on this Windows build); use `/VERYSILENT` for unattended installs.
 Add `/TASKS=""` to skip connecting Claude Code / Claude Desktop.
 Upgrades install over the previous version. A diagnostics summary is written to
-`C:\Program Files\ClaudeWorks\install-diagnostics.txt`, the full log to `%TEMP%\Setup Log *.txt`,
+`C:\Program Files\ChatWorks\install-diagnostics.txt`, the full log to `%TEMP%\Setup Log *.txt`,
 and the add-in log to `%APPDATA%\ClaudeForSolidWorks\logs`.
 
 Uninstall from Windows Settings > Apps. It removes the files and registry keys and (after asking,
@@ -21,19 +21,19 @@ or always when silent unless `/KEEPDATA`) your chats, settings and saved key.
 
 ## Using it from Claude Code / Claude Desktop (no API key)
 
-The installer's "Connect Claude Code" / "Connect Claude Desktop" options (checked by default) register
-`C:\Program Files\ClaudeWorks\ClaudeSW.Mcp.exe` as the MCP server `solidworks-addin`
+The installer's "Connect Claude Code" / "Connect Claude Desktop" options (off by default) register
+`C:\Program Files\ChatWorks\ChatWorks.Mcp.exe` as the MCP server `solidworks-addin`
 (Claude Code: user scope; Claude Desktop: `claude_desktop_config.json`, including the Microsoft Store copy).
-You can also do it from the pane (sign-in screen or Settings) or by hand:
+You can also do it by hand:
 
 ```powershell
-claude mcp add --scope user solidworks-addin -- "C:\Program Files\ClaudeWorks\ClaudeSW.Mcp.exe"
+claude mcp add --scope user solidworks-addin -- "C:\Program Files\ChatWorks\ChatWorks.Mcp.exe"
 ```
 
 Start SOLIDWORKS (or let Claude call `launch_solidworks`), then in a new Claude Code session ask e.g.
 "make a 100x60x20 plate with a 10 mm centre hole in SOLIDWORKS". The bridge talks to the add-in over the
 per-user pipe `\\.\pipe\ClaudeForSolidWorks.Tools`; turn it off in the pane's Settings
-("Allow Claude Code and Claude Desktop"). `ClaudeSW.Mcp.exe --check` tests the connection.
+("Allow other apps"). `ChatWorks.Mcp.exe --check` tests the connection.
 
 ## Building
 

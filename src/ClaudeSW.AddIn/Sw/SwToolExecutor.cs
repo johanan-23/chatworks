@@ -100,13 +100,13 @@ namespace ClaudeSW.AddIn.Sw
     }
 
     /// <summary>
-    /// Groups everything Claude changes during one turn into a single SOLIDWORKS undo object per
+    /// Groups everything ChatWorks changes during one turn into a single SOLIDWORKS undo object per
     /// document (ModelDocExtension.StartRecordingUndoObject / FinishRecordingUndoObject2).
     /// </summary>
     public sealed class UndoGrouper
     {
         private readonly Dictionary<string, ModelDoc2> _open = new Dictionary<string, ModelDoc2>();
-        private string _label = "Claude";
+        private string _label = "ChatWorks";
         private readonly List<string> _lastDocs = new List<string>();
         public bool Enabled { get; set; } = true;
         public bool CanUndo => _lastDocs.Count > 0;

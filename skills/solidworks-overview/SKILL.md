@@ -1,9 +1,9 @@
 ---
 name: solidworks-overview
-description: Use whenever the user asks to create, edit, inspect or export anything in SOLIDWORKS (parts, assemblies, drawings) through the ClaudeWorks tools (solidworks-addin MCP server). Explains units, the context-act-verify loop, references, undo and safety rules.
+description: Use whenever the user asks to create, edit, inspect or export anything in SOLIDWORKS (parts, assemblies, drawings) through the ChatWorks tools (solidworks-addin MCP server). Explains units, the context-act-verify loop, references, undo and safety rules.
 ---
 
-# SOLIDWORKS with ClaudeWorks: overview
+# SOLIDWORKS with ChatWorks: overview
 
 Tools drive the user's running SOLIDWORKS. All lengths are **millimetres**, angles **degrees** (except `invoke_api`, which uses raw API units: metres/radians).
 

@@ -47,6 +47,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="System.Net.Http" />
     <ProjectReference Include="..\ClaudeSW.Core\ClaudeSW.Core.csproj" />
   </ItemGroup>
 
@@ -60,11 +61,11 @@
     </EmbeddedResource>
     <None Include="..\..\assets\icons\*.png" CopyToOutputDirectory="PreserveNewest" LinkBase="icons" />
   </ItemGroup>
-  <!-- Ship the MCP bridge (ClaudeSW.Mcp.exe) next to the add-in. -->
+  <!-- Ship the MCP bridge (ChatWorks.Mcp.exe) next to the add-in. -->
   <Target Name="CopyMcpBridge" AfterTargets="Build">
     <MSBuild Projects="..\ClaudeSW.Mcp\ClaudeSW.Mcp.csproj" Properties="Configuration=$(Configuration)" Targets="Build" />
     <ItemGroup>
-      <McpBridgeFiles Include="..\ClaudeSW.Mcp\bin\$(Configuration)\net48\ClaudeSW.Mcp.exe;..\ClaudeSW.Mcp\bin\$(Configuration)\net48\ClaudeSW.Mcp.exe.config" />
+      <McpBridgeFiles Include="..\ClaudeSW.Mcp\bin\$(Configuration)\net48\ChatWorks.Mcp.exe;..\ClaudeSW.Mcp\bin\$(Configuration)\net48\ChatWorks.Mcp.exe.config" />
     </ItemGroup>
     <Copy SourceFiles="@(McpBridgeFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

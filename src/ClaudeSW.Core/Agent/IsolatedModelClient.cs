@@ -12,7 +12,7 @@ using ClaudeSW.Core.Storage;
 namespace ClaudeSW.Core.Agent
 {
     /// <summary>
-    /// Runs the Anthropic SDK in a private AppDomain (still inside SOLIDWORKS). Other add-ins load
+    /// Runs the model client in a private AppDomain (still inside SOLIDWORKS). Other add-ins load
     /// their own copies of System.Threading.Tasks.Extensions / System.Memory etc. and hook
     /// AssemblyResolve, which can hand the SDK mismatched types ("Method not found ... ValueTask").
     /// The private domain probes only our folder and uses our binding redirects, so it is immune.
@@ -46,25 +46,20 @@ namespace ClaudeSW.Core.Agent
             {
                 using (ct.Register(() => { try { _host.Cancel(id); } catch { } }))
                 {
-                    var reply = _host.Stream(json, credentials?.ApiKey, remoteSink, id);
+                    var reply = _host.Stream(json, credentials?.Provider, credentials?.ApiKey, remoteSink, id);
                     return RemoteModelHost.ParseReply<ModelResponse>(reply, ct);
                 }
             });
         }
 
         public Task<IReadOnlyList<ModelInfoLite>> ListModelsAsync(AuthCredentials credentials, CancellationToken ct) =>
-            Task.Run(() => (IReadOnlyList<ModelInfoLite>)RemoteModelHost.ParseReply<List<ModelInfoLite>>(_host.ListModels(credentials?.ApiKey), ct));
+            Task.Run(() => (IReadOnlyList<ModelInfoLite>)RemoteModelHost.ParseReply<List<ModelInfoLite>>(_host.ListModels(credentials?.Provider, credentials?.ApiKey), ct));
 
         public async Task<AuthResult> ValidateAsync(AuthCredentials credentials, CancellationToken ct)
         {
             try
             {
-                await ListModelsAsync(credentials, ct).ConfigureAwait(false);
-                return AuthResult.Success();
-            }
-            catch (ModelApiException e) when (e.Kind == ModelErrorKind.Auth)
-            {
-                return AuthResult.Fail("That key was rejected by Anthropic. Copy it again from console.anthropic.com.");
+                return AuthResult.Success(await ListModelsAsync(credentials, ct).ConfigureAwait(false));
             }
             catch (ModelApiException e) { return AuthResult.Fail(e.Message); }
         }
@@ -89,19 +84,18 @@ namespace ClaudeSW.Core.Agent
         public void BlockStop(int index) => _inner?.OnBlockStop(index);
     }
 
-    /// <summary>Lives in the private domain and owns the real <see cref="AnthropicModelClient"/>.</summary>
+    /// <summary>Lives in the private domain and owns the real <see cref="ProviderModelClient"/>.</summary>
     public sealed class RemoteModelHost : MarshalByRefObject
     {
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new ConcurrentDictionary<string, CancellationTokenSource>();
-        private AnthropicModelClient _client;
+        private ProviderModelClient _client;
 
         public override object InitializeLifetimeService() => null;
 
         public void Initialize(string appRoot)
         {
             AppPaths.Root = appRoot;
-            AnthropicModelClient.Diagnostics = m => Log.Warn("[net] " + m);
-            _client = new AnthropicModelClient();
+            _client = new ProviderModelClient();
         }
 
         public void Cancel(string id)
@@ -109,14 +103,14 @@ namespace ClaudeSW.Core.Agent
             if (_running.TryGetValue(id, out var cts)) cts.Cancel();
         }
 
-        public string Stream(string requestJson, string apiKey, RemoteSink sink, string id)
+        public string Stream(string requestJson, string provider, string apiKey, RemoteSink sink, string id)
         {
             var cts = new CancellationTokenSource();
             _running[id] = cts;
             try
             {
                 var req = DeserializeRequest(requestJson);
-                var resp = _client.StreamAsync(req, new AuthCredentials { ApiKey = apiKey }, new SinkAdapter(sink), cts.Token).GetAwaiter().GetResult();
+                var resp = _client.StreamAsync(req, new AuthCredentials { Provider = provider, ApiKey = apiKey }, new SinkAdapter(sink), cts.Token).GetAwaiter().GetResult();
                 return Json.Serialize(new Reply<ModelResponse> { Value = resp });
             }
             catch (OperationCanceledException) { return Json.Serialize(new Reply<ModelResponse> { Cancelled = true }); }
@@ -129,11 +123,11 @@ namespace ClaudeSW.Core.Agent
             finally { _running.TryRemove(id, out _); }
         }
 
-        public string ListModels(string apiKey)
+        public string ListModels(string provider, string apiKey)
         {
             try
             {
-                var list = _client.ListModelsAsync(new AuthCredentials { ApiKey = apiKey }, CancellationToken.None).GetAwaiter().GetResult();
+                var list = _client.ListModelsAsync(new AuthCredentials { Provider = provider, ApiKey = apiKey }, CancellationToken.None).GetAwaiter().GetResult();
                 return Json.Serialize(new Reply<List<ModelInfoLite>> { Value = list.ToList() });
             }
             catch (ModelApiException e) { return Json.Serialize(new Reply<List<ModelInfoLite>> { ErrorKind = e.Kind, Error = e.Message }); }
@@ -155,7 +149,7 @@ namespace ClaudeSW.Core.Agent
             [JsonPropertyName("system")] public string System { get; set; }
             [JsonPropertyName("tools")] public List<ToolDto> Tools { get; set; }
             [JsonPropertyName("messages")] public List<ChatMessage> Messages { get; set; }
-            [JsonPropertyName("thinking")] public bool Thinking { get; set; }
+            [JsonPropertyName("effort")] public string Effort { get; set; }
             [JsonPropertyName("max_tokens")] public int MaxTokens { get; set; }
         }
 
@@ -173,7 +167,7 @@ namespace ClaudeSW.Core.Agent
             System = r.SystemPrompt,
             Tools = r.Tools.Select(t => new ToolDto { Name = t.Name, Description = t.Description, Schema = t.InputSchemaJson }).ToList(),
             Messages = r.Messages.ToList(),
-            Thinking = r.ExtendedThinking,
+            Effort = r.Effort,
             MaxTokens = r.MaxTokens,
         });
 
@@ -186,7 +180,7 @@ namespace ClaudeSW.Core.Agent
                 SystemPrompt = d.System,
                 Tools = (d.Tools ?? new List<ToolDto>()).Select(t => new ToolSpec { Name = t.Name, Description = t.Description, InputSchemaJson = t.Schema }).ToList(),
                 Messages = d.Messages ?? new List<ChatMessage>(),
-                ExtendedThinking = d.Thinking,
+                Effort = d.Effort,
                 MaxTokens = d.MaxTokens,
             };
         }

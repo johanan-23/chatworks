@@ -4,12 +4,19 @@ using System.Linq;
 using ClaudeSW.AddIn.Sw;
 using ClaudeSW.Core.Agent;
 using SolidWorks.Interop.sldworks;
+using SolidWorks.Interop.swconst;
 using static ClaudeSW.AddIn.Tools.K;
 
 namespace ClaudeSW.AddIn.Tools
 {
     internal static class SketchTools
     {
+        private static string ConstraintStatus(SketchManager sm)
+        {
+            try { return ((swConstrainedStatus_e)((Sketch)sm.ActiveSketch).GetConstrainedStatus()).ToString(); }
+            catch (System.Runtime.InteropServices.COMException) { return "unknown"; }
+        }
+
         private static SketchManager Active(SwSession s, out ModelDoc2 doc)
         {
             doc = s.RequireDoc(DocTypes.Part, DocTypes.Assembly);
@@ -88,7 +95,8 @@ namespace ClaudeSW.AddIn.Tools
             if (created == null) throw new ToolException($"SOLIDWORKS could not create the {what}. Check the coordinates (mm, sketch X/Y).");
             var items = created is object[] arr ? arr : new[] { created };
             var ids = items.Where(o => o is SketchSegment).Select(o => s.Register(doc, o, "sketch segment", "K", what)).ToList();
-            return ToolOutput.Obj(new { created = what, segment_refs = ids }, summary);
+            var center = created is SketchArc arc ? s.Register(doc, arc.GetCenterPoint2(), "sketch point", "K", "center") : null;
+            return ToolOutput.Obj(new { created = what, segment_refs = ids, center_ref = center }, summary);
         }
 
         public static IEnumerable<ToolSpec> Create(SwSession s)
@@ -122,14 +130,19 @@ namespace ClaudeSW.AddIn.Tools
                     return ToolOutput.Text($"Sketch open on {on}. Add geometry with add_* tools (mm, sketch X/Y), then end_sketch.", "Started sketch on " + on);
                 }, modifies: true, describe: a => "Sketch on " + (a.Strs("refs").FirstOrDefault() ?? a.Str("plane", "Front")));
 
+            yield return Tool("sketch_status", "Check constraints before closing the active sketch.", S(),
+                (a, c) => ToolOutput.Text(ConstraintStatus(Active(s, out _)), "Sketch constraints"),
+                describe: a => "Check sketch constraints");
+
             yield return Tool("end_sketch", "Close the open sketch and return its name (feature tools use the last closed sketch by default).",
                 S(), (a, c) =>
                 {
                     var sm = Active(s, out var doc);
+                    var constraints = ConstraintStatus(sm);
                     sm.InsertSketch(true);
                     var f = s.LastFeatureOfType(doc, "ProfileFeature");
                     s.LastSketch = f?.Name;
-                    return ToolOutput.Obj(new { sketch = s.LastSketch }, "Closed " + (s.LastSketch ?? "sketch"));
+                    return ToolOutput.Obj(new { sketch = s.LastSketch, constraints }, "Closed " + (s.LastSketch ?? "sketch"));
                 }, modifies: true, describe: a => "Close sketch");
 
             yield return Tool("add_line", "Add a line (or construction centerline) to the open sketch. Coordinates in mm.",
