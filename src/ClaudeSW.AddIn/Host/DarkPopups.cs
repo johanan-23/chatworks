@@ -14,7 +14,7 @@ namespace ClaudeSW.AddIn.Host
     /// </summary>
     internal sealed class DarkPopups : IDisposable
     {
-        private enum Kind { ThemeOnly, Dialog, Print, ReadBack, Combo, RichEdit, Tree, List, ScrollEdit, Group, Link }
+        private enum Kind { ThemeOnly, Dialog, Print, ReadBack, Combo, RichEdit, Tree, List, Bordered, Group, Link }
 
         private const int Back = 0x2B2B2B, Field = 0x383838, Text = 0xF0F0F0; // greys, so BGR = RGB
         private readonly Dictionary<IntPtr, Kind> _windows = new Dictionary<IntPtr, Kind>();
@@ -88,8 +88,7 @@ namespace ClaudeSW.AddIn.Host
             {
                 var on = 1;
                 DwmSetWindowAttribute(dialog, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, 4);
-                SetWindowTheme(dialog, "DarkMode_Explorer", null); // its own scroll bars
-                changed = Add(dialog, Kind.Dialog);
+                changed = AddDialog(dialog);
             }
             foreach (var h in children) if (!_windows.ContainsKey(h)) changed |= Style(h);
             if (changed) RedrawWindow(dialog, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -101,7 +100,7 @@ namespace ClaudeSW.AddIn.Host
             var cls = ClassOf(h);
             switch (cls)
             {
-                case "#32770": return Theme(h, "DarkMode_Explorer", Kind.Dialog);
+                case "#32770": return AddDialog(h);
                 case "Button":
                     var type = style & 0xF;
                     if (type == BS_GROUPBOX) return Add(h, Kind.Group);
@@ -113,9 +112,12 @@ namespace ClaudeSW.AddIn.Host
                 case "Edit":
                     if ((style & (WS_VSCROLL | WS_HSCROLL)) == 0) return Theme(h, "DarkMode_CFD");
                     SetWindowTheme(h, "DarkMode_Explorer", null); // has dark scroll bars, but a white border
-                    return Add(h, Kind.ScrollEdit);
+                    return Add(h, Kind.Bordered);
                 case "Static" when (style & SS_NOTIFY) != 0 && (style & 0x1F) <= 2: return Add(h, Kind.Link);
-                case "ListBox": case "ScrollBar": return Theme(h, "DarkMode_Explorer");
+                case "ListBox":
+                    SetWindowTheme(h, "DarkMode_Explorer", null);
+                    return Add(h, Kind.Bordered);
+                case "ScrollBar": return Theme(h, "DarkMode_Explorer");
                 case "ComboBox":
                     SetWindowTheme(h, "DarkMode_CFD", null);
                     var info = new COMBOBOXINFO { Size = Marshal.SizeOf(typeof(COMBOBOXINFO)) };
@@ -145,10 +147,20 @@ namespace ClaudeSW.AddIn.Host
             }
         }
 
+        /// <summary>
+        /// The theme is only for a dialog's own scroll bars. Prompts such as "Save modified documents" must not get it:
+        /// they would take its dark background but keep black text.
+        /// </summary>
+        private bool AddDialog(IntPtr h)
+        {
+            if ((GetWindowLong(h, GWL_STYLE) & (WS_VSCROLL | WS_HSCROLL)) != 0) SetWindowTheme(h, "DarkMode_Explorer", null);
+            return Add(h, Kind.Dialog);
+        }
+
         /// <summary>SOLIDWORKS' number box draws its own buttons instead of having the dialog do it.</summary>
         private static bool IsOwnDrawing(IntPtr h) => ClassOf(GetParent(h)) == "CustomNumericCtrl" || ClassOf(GetParent(h)).StartsWith("AfxWnd", StringComparison.Ordinal);
 
-        private bool Theme(IntPtr h, string name, Kind kind = Kind.ThemeOnly) { SetWindowTheme(h, name, null); return Add(h, kind); }
+        private bool Theme(IntPtr h, string name) { SetWindowTheme(h, name, null); return Add(h, Kind.ThemeOnly); }
 
         private bool Add(IntPtr h, Kind kind)
         {
@@ -204,7 +216,7 @@ namespace ClaudeSW.AddIn.Host
                     if (IsWindow(h) && _windows.ContainsKey(h)) Guard(() => KeepRichText(h));
                     if (msg == WM_CHAR) PostMessage(h, RescanMessage, IntPtr.Zero, IntPtr.Zero);
                     return edited;
-                case WM_NCPAINT when kind == Kind.ScrollEdit:
+                case WM_NCPAINT when kind == Kind.Bordered:
                     var framed = DefSubclassProc(h, msg, w, l);
                     PaintBorder(h);
                     return framed;
@@ -260,7 +272,8 @@ namespace ClaudeSW.AddIn.Host
                 finally { _light = false; Marshal.WriteIntPtr(dcField, item.Dc); }
                 SetViewportOrgEx(s.Dc, 0, 0, IntPtr.Zero);
                 SelectObject(s.Dc, font);
-                if (item.CtlType != ODT_STATIC || !s.RemapLabel()) s.Remap(pictures: true);
+                var highlighted = (item.State & ODS_SELECTED) != 0 && (item.CtlType == ODT_LISTBOX || item.CtlType == ODT_COMBOBOX) && !IsGrey(GetPixel(s.Dc, 1, 0));
+                if (!highlighted && (item.CtlType != ODT_STATIC || !s.RemapLabel())) s.Remap(pictures: true);
                 BitBlt(item.Dc, r.Left, r.Top, s.Width, s.Height, s.Dc, 0, 0, SRCCOPY);
             }
             return result;
@@ -299,7 +312,10 @@ namespace ClaudeSW.AddIn.Host
         {
             if (!GetClientRect(h, out var r) || r.Right <= 0 || r.Bottom <= 0) return;
             // Child windows are clipped out: they are styled on their own.
-            var dc = GetDCEx(h, IntPtr.Zero, DCX_CACHE | DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS);
+            // Overlapping siblings only count if they do when the control paints: the Options search box lies partly
+            // under the tabs, and links under group boxes, and both still paint in full.
+            var siblings = (GetWindowLong(h, GWL_STYLE) & WS_CLIPSIBLINGS) != 0 ? DCX_CLIPSIBLINGS : 0;
+            var dc = GetDCEx(h, IntPtr.Zero, DCX_CACHE | DCX_CLIPCHILDREN | siblings);
             if (dc == IntPtr.Zero) return;
             try
             {
@@ -523,7 +539,7 @@ namespace ClaudeSW.AddIn.Host
         }
 
         private static readonly UIntPtr SubclassId = (UIntPtr)0x43575031;
-        private const int WH_CBT = 5, HCBT_ACTIVATE = 5, GWL_STYLE = -16, GWL_EXSTYLE = -20, WS_POPUP = unchecked((int)0x80000000), SS_NOTIFY = 0x100, BS_GROUPBOX = 7, ODT_STATIC = 5, SCF_SELECTION = 1, CFE_AUTOCOLOR = 0x40000000, WS_EX_CLIENTEDGE = 0x200, BS_OWNERDRAW = 0xB, WS_VSCROLL = 0x200000, WS_HSCROLL = 0x100000,
+        private const int WH_CBT = 5, HCBT_ACTIVATE = 5, GWL_STYLE = -16, GWL_EXSTYLE = -20, WS_POPUP = unchecked((int)0x80000000), SS_NOTIFY = 0x100, BS_GROUPBOX = 7, ODT_STATIC = 5, ODT_LISTBOX = 2, ODT_COMBOBOX = 3, ODS_SELECTED = 1, WS_CLIPSIBLINGS = 0x04000000, SCF_SELECTION = 1, CFE_AUTOCOLOR = 0x40000000, WS_EX_CLIENTEDGE = 0x200, BS_OWNERDRAW = 0xB, WS_VSCROLL = 0x200000, WS_HSCROLL = 0x100000,
             DWMWA_USE_IMMERSIVE_DARK_MODE = 20, OBJ_FONT = 6, WHITE_BRUSH = 0, ODT_MENU = 1, PRF_CLIENT = 4, PRF_ERASEBKGND = 8,
             SCF_DEFAULT = 0, SCF_ALL = 4, CFM_COLOR = 0x40000000, COLOR_WINDOW = 5, COLOR_WINDOWTEXT = 8;
         private const uint WM_CREATE = 0x0001, WM_SETFOCUS = 0x0007, WM_KILLFOCUS = 0x0008, WM_ENABLE = 0x000A, WM_SETTEXT = 0x000C, WM_PAINT = 0x000F,
@@ -595,6 +611,7 @@ namespace ClaudeSW.AddIn.Host
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr o);
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
         [DllImport("gdi32.dll")] private static extern bool GdiFlush();
+        [DllImport("gdi32.dll")] private static extern int GetPixel(IntPtr dc, int x, int y);
         [DllImport("gdi32.dll")] private static extern int ExcludeClipRect(IntPtr dc, int l, int t, int r, int b);
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern bool GetTextExtentPoint32(IntPtr dc, string s, int n, out SIZE size);
         [DllImport("gdi32.dll")] private static extern bool PatBlt(IntPtr dc, int x, int y, int w, int h, uint op);
