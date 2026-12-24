@@ -92,7 +92,7 @@ namespace ClaudeSW.Core.Tests
                 var s = new DpapiSecretStore(dir);
                 s.Save("k", GoodKey);
                 var raw = File.ReadAllBytes(Path.Combine(dir, "k.bin"));
-                Assert.DoesNotContain("sk", System.Text.Encoding.UTF8.GetString(raw));
+                Assert.DoesNotContain(GoodKey, System.Text.Encoding.UTF8.GetString(raw)); // the whole key: random bytes can spell "sk"
                 Assert.Equal(GoodKey, s.Load("k"));
                 s.Delete("k");
                 Assert.Null(s.Load("k"));
